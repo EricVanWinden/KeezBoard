@@ -645,7 +645,11 @@ async function boot() {
           reconnect_by_name: true,
         }),
       });
-      saveRoomCredentials(normalized, result.player_token);
+      saveRoomCredentials(
+        normalized,
+        result.player_token,
+        localStorage.getItem(hostTokenKey(normalized)) || "",
+      );
       gameState = result.state;
       inviteUrl = result.invite_url || "";
       if (inviteUrl) localStorage.setItem(`keez:${normalized}:invite`, inviteUrl);
