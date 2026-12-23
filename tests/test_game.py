@@ -7,7 +7,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 from keezboard import engine
-from keezboard.engine import GameError, add_player, legal_actions, new_room, play_action
+from keezboard.engine import (
+    GameError,
+    add_player,
+    legal_actions,
+    new_room,
+    play_action,
+    player_for_name,
+)
 from keezboard.storage import StateStore
 
 
@@ -26,6 +33,14 @@ def make_card(card_id: str, rank: str) -> dict[str, str]:
 
 
 class GameEngineTests(unittest.TestCase):
+    def test_display_names_are_unique_and_can_reconnect_by_name(self) -> None:
+        state = new_room("Eric")
+        with self.assertRaisesRegex(GameError, "already in use"):
+            add_player(state, "ERIC")
+        player = add_player(state, "Jamie")
+        self.assertIs(player_for_name(state, "jamie"), player)
+        self.assertIsNone(player_for_name(state, "Unknown"))
+
     def test_start_requires_three_players_and_seven_succeeds(self) -> None:
         state = build_state(2)
         state.status = "lobby"
@@ -73,6 +88,30 @@ class GameEngineTests(unittest.TestCase):
                 player.hand.clear()
             engine._deal_next(state)
             self.assertEqual((state.hand_size, state.first_seat), (5, 3))
+
+    def test_no_ace_or_king_hand_is_kept_only_if_player_has_a_pawn_on_track(self) -> None:
+        draw_order = [
+            make_card(f"card-{index}", "2" if index < 5 else "A")
+            for index in range(15)
+        ]
+        ordered_deck = list(reversed(draw_order))
+
+        with patch("keezboard.engine._new_deck", return_value=ordered_deck.copy()):
+            state = build_state(3)
+            player = state.players[0]
+            player.pawns[0] = 0
+            engine._deal_next(state)
+            self.assertEqual(len(player.hand), 5)
+            self.assertFalse(any("no Ace or King" in notice for notice in state.notices))
+
+        with patch("keezboard.engine._new_deck", return_value=ordered_deck.copy()):
+            state = build_state(3)
+            player = state.players[0]
+            player.pawns[0] = engine._track_length(state)
+            engine._deal_next(state)
+            self.assertEqual(player.hand, [])
+            self.assertEqual(len(state.discard_pile), 5)
+            self.assertTrue(any("no Ace or King" in notice for notice in state.notices))
 
     def test_deck_has_one_thirteen_card_suit_set_per_player(self) -> None:
         for player_count in range(3, 9):
@@ -228,7 +267,7 @@ class GameEngineTests(unittest.TestCase):
             )
         )
 
-    def test_jack_cannot_swap_a_pawn_on_its_protected_start(self) -> None:
+    def test_jack_can_swap_a_pawn_on_its_protected_start(self) -> None:
         state = build_state(3)
         player = state.players[0]
         opponent = state.players[1]
@@ -236,11 +275,28 @@ class GameEngineTests(unittest.TestCase):
         opponent.pawns[0] = 4
         player.hand = [make_card("jack", "J")]
 
-        self.assertFalse(
+        self.assertTrue(
             any(
                 action["type"] == "swap"
                 and action["moves"][0]["player_id"] == player.id
                 and action["moves"][0]["pawn"] == 0
+                for action in legal_actions(state, player)
+            )
+        )
+
+    def test_jack_cannot_swap_with_a_pawn_on_a_protected_start(self) -> None:
+        state = build_state(3)
+        player = state.players[0]
+        opponent = state.players[1]
+        player.pawns[0] = 4
+        opponent.pawns[0] = 0
+        player.hand = [make_card("jack", "J")]
+
+        self.assertFalse(
+            any(
+                action["type"] == "swap"
+                and action["moves"][0]["target_player_id"] == opponent.id
+                and action["moves"][0]["target_pawn"] == 0
                 for action in legal_actions(state, player)
             )
         )
@@ -256,7 +312,13 @@ class GameEngineTests(unittest.TestCase):
 
         self.assertEqual(stuck.hand, [])
         self.assertEqual(state.current_seat, next_player.seat)
-        self.assertTrue(any("no legal move" in notice for notice in state.notices))
+        self.assertTrue(
+            any(
+                "no legal move" in notice
+                and "(K)" in notice
+                for notice in state.notices
+            )
+        )
 
     def test_final_pawn_home_ends_a_paired_game(self) -> None:
         state = build_state(4)
@@ -316,6 +378,17 @@ class GameEngineTests(unittest.TestCase):
         self.assertEqual(restored.code, state.code)
         self.assertEqual(restored.players[0].hand, state.players[0].hand)
         self.assertEqual(restored.players[0].pawns, state.players[0].pawns)
+
+    def test_stopped_room_state_is_deleted(self) -> None:
+        state = build_state(3)
+        with tempfile.TemporaryDirectory() as directory:
+            store = StateStore(Path(directory) / "game.sqlite3")
+            store.initialize()
+            store.save(state)
+            store.delete()
+            restored = store.load()
+
+        self.assertIsNone(restored)
 
 
 if __name__ == "__main__":

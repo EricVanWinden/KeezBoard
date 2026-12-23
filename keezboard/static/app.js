@@ -111,8 +111,12 @@ function connect() {
     gameState = JSON.parse(event.data);
     render();
   };
-  activeSocket.onclose = () => {
+  activeSocket.onclose = (event) => {
     if (socket !== activeSocket) return;
+    if (event.code === 1008) {
+      showStoppedRoom();
+      return;
+    }
     connectionView.textContent = "Reconnecting…";
     connectionView.classList.remove("online");
     reconnectTimer = setTimeout(connect, 1600);
@@ -178,6 +182,7 @@ function renderLobby() {
   const start = document.getElementById("start-button");
   start.hidden = !gameState.host;
   start.disabled = players.length < 3 || players.length > 8;
+  document.getElementById("stop-room-button").hidden = !gameState.host;
   document.getElementById("lobby-help").textContent = gameState.host
     ? "As host, you occupy a seat. Reorder seats before starting; opposite seats are partners in even-player games."
     : "Use the room invite on your own browser to claim a seat. The host can reorder seats and start once at least three players have joined.";
@@ -228,6 +233,7 @@ function renderGame() {
   renderNotices();
   document.getElementById("new-room-button").hidden =
     !gameState.host || !["finished", "stalled"].includes(gameState.status);
+  document.getElementById("stop-game-button").hidden = !gameState.host;
 }
 
 function renderHand(player) {
@@ -519,7 +525,7 @@ document.getElementById("create-form").addEventListener("submit", async (event) 
     gameState = result.state;
     inviteUrl = result.invite_url;
     localStorage.setItem(`keez:${gameState.code}:invite`, inviteUrl);
-    history.replaceState(null, "", `/?room=${gameState.code}`);
+    history.replaceState(null, "", `/?room=${gameState.code}&name=${encodeURIComponent(result.state.players[0].name)}`);
     render();
     connect();
   } catch (error) {
@@ -532,7 +538,9 @@ document.getElementById("join-form").addEventListener("submit", async (event) =>
   showError("");
   const form = new FormData(event.currentTarget);
   const code = String(form.get("code")).trim().toUpperCase();
-  const previousToken = localStorage.getItem(playerTokenKey(code)) || "";
+  const params = new URLSearchParams(location.search);
+  const isRoomInvite = params.has("room") && !params.has("name");
+  const previousToken = isRoomInvite ? "" : localStorage.getItem(playerTokenKey(code)) || "";
   try {
     const result = await request(`/api/rooms/${encodeURIComponent(code)}/join`, {
       method: "POST",
@@ -545,7 +553,11 @@ document.getElementById("join-form").addEventListener("submit", async (event) =>
     gameState = result.state;
     inviteUrl = result.invite_url || "";
     if (inviteUrl) localStorage.setItem(`keez:${code}:invite`, inviteUrl);
-    history.replaceState(null, "", `/?room=${gameState.code}`);
+    history.replaceState(
+      null,
+      "",
+      `/?room=${gameState.code}&name=${encodeURIComponent(result.state.players.find((player) => player.is_you).name)}`,
+    );
     render();
     connect();
   } catch (error) {
@@ -564,6 +576,23 @@ document.getElementById("start-button").addEventListener("click", async () => {
 });
 
 document.getElementById("new-room-button").addEventListener("click", () => {
+  resetRoomView();
+});
+
+async function stopRoom() {
+  showError("");
+  try {
+    await request(`/api/rooms/${roomCode}/stop`, { method: "POST" });
+    showStoppedRoom();
+  } catch (error) {
+    showError(error.message);
+  }
+}
+
+document.getElementById("stop-room-button").addEventListener("click", stopRoom);
+document.getElementById("stop-game-button").addEventListener("click", stopRoom);
+
+function resetRoomView() {
   if (socket) {
     const previous = socket;
     socket = null;
@@ -578,23 +607,74 @@ document.getElementById("new-room-button").addEventListener("click", () => {
   roomView.hidden = true;
   landing.hidden = false;
   history.replaceState(null, "", "/");
-});
+}
+
+function showStoppedRoom() {
+  resetRoomView();
+  showError("The room no longer exists.");
+}
 
 async function boot() {
-  document.getElementById("join-form").elements.code.value =
-    new URLSearchParams(location.search).get("room") || "";
-  const code = new URLSearchParams(location.search).get("room")
-    || localStorage.getItem("keez:active-room");
+  const params = new URLSearchParams(location.search);
+  const code = params.get("room") || localStorage.getItem("keez:active-room");
+  const playerName = params.get("name");
+  document.getElementById("join-form").elements.code.value = code || "";
   if (!code) return;
-  const token = localStorage.getItem(playerTokenKey(code.toUpperCase()));
-  if (!token) return;
-  try {
-    await openRoom(code, token);
-  } catch (error) {
-    if (error.status === 401 || error.status === 404) {
-      localStorage.removeItem(playerTokenKey(code.toUpperCase()));
+  const normalized = code.toUpperCase();
+  if (params.has("room") && !playerName) {
+    try {
+      await request(`/api/rooms/${encodeURIComponent(normalized)}/state`);
+    } catch (error) {
+      if (error.status === 404) showError("The room no longer exists.");
+      else if (error.status !== 401) showError(`Unable to open room: ${error.message}`);
     }
-    showError(`Unable to reopen room: ${error.message}`);
+    return;
+  }
+  const token = localStorage.getItem(playerTokenKey(normalized));
+  try {
+    if (!token && !playerName) {
+      await request(`/api/rooms/${encodeURIComponent(normalized)}/state`);
+      return;
+    }
+    if (playerName) {
+      const result = await request(`/api/rooms/${encodeURIComponent(normalized)}/join`, {
+        method: "POST",
+        body: JSON.stringify({
+          display_name: playerName,
+          player_token: token || null,
+          reconnect_by_name: true,
+        }),
+      });
+      saveRoomCredentials(
+        normalized,
+        result.player_token,
+        localStorage.getItem(hostTokenKey(normalized)) || "",
+      );
+      gameState = result.state;
+      inviteUrl = result.invite_url || "";
+      if (inviteUrl) localStorage.setItem(`keez:${normalized}:invite`, inviteUrl);
+      history.replaceState(
+        null,
+        "",
+        `/?room=${normalized}&name=${encodeURIComponent(playerName)}`,
+      );
+      render();
+      connect();
+    } else {
+      await openRoom(code, token);
+    }
+  } catch (error) {
+    if (error.status === 404) {
+      localStorage.removeItem(playerTokenKey(normalized));
+      showError("The room no longer exists.");
+    } else if (error.status === 401) {
+      if (playerName) {
+        localStorage.removeItem(playerTokenKey(normalized));
+      }
+      if (playerName) showError(`Unable to reopen room: ${error.message}`);
+    } else {
+      showError(`Unable to reopen room: ${error.message}`);
+    }
   }
 }
 

@@ -1,6 +1,8 @@
 # Digital Keez Implementation Spec
 
-Status: Implemented 2026-11-16 (approved by the user on 2026-11-16)
+Status: Implemented 2026-12-23 (approved by the user on 2026-12-23)
+
+Historical, may be outdated; ADRs and code are authoritative.
 
 - Work item: PBI "implement digital KeezBoard" (ID and URL unavailable; hobby project)
 - Requirements: [DigitalKeezRequirements.md](DigitalKeezRequirements.md) (developer-confirmed current on 2026-11-16; no Boards ID or URL supplied)
@@ -50,7 +52,7 @@ Playing from outside the home network, phone support, multiple simultaneous game
 - At the start of each three-deal cycle, create a combined deck with one 13-card suit set per player. Repeat suits for player counts above four.
 - Shuffle the complete deck before dealing.
 - Deal 5 cards per player, then 4, then 4. After the third deal, collect and reshuffle the cards for the next cycle.
-- A player with no Ace or King at the start of a deal discards their whole hand and waits for the next deal.
+- A player with no Ace or King at the start of a deal discards their whole hand only if they have no pawns on the track; otherwise, they keep their hand to move those pawns.
 
 ### Rules and moves
 
@@ -101,7 +103,7 @@ Playing from outside the home network, phone support, multiple simultaneous game
 - **AC8:** Unit test confirms that public state contains only the viewer's hand; browser/API smoke checked private state.
 - **AC9:** Unit test covers SQLite round-tripping. Browser/API smoke covered reconnect, LAN invite recovery, and state restoration after a server restart.
 - **AC10:** Chromium browser checks covered gameplay and a 768px tablet-sized viewport. Testing from a separate physical device remains outstanding.
-- **Commands:** `python -m unittest discover -s tests -v` (15 tests), `python -m compileall -q keezboard tests`, and `node --check keezboard\static\app.js` passed.
+- **Commands:** `python -m unittest discover -s tests -v` (17 tests), `python -m compileall -q keezboard tests`, and `node --check keezboard\static\app.js` passed. A live API smoke test also covered room creation, duplicate-name rejection, name-based seat reconnect, room stop, and old-room 404 behavior.
 
 ## Deferred and out of scope
 
@@ -116,3 +118,4 @@ Playing from outside the home network, phone support, multiple simultaneous game
 - 2026-11-16: Per developer confirmation, standard 4/6/8-player layouts render 90- and 180-degree pieces as circular track sectors with a 1:2 angular-width ratio.
 - 2026-12-23: Clarified that player names are unique within a room and that a player-specific URL can be reopened to reconnect to the same seat, including after a server restart.
 - 2026-12-23: Clarified that the host can stop a room at any time, replace it with a new room code, and that the old room is no longer resumable and displays a not-found screen.
+- 2026-12-23: Implemented case-insensitive display-name uniqueness, explicit player-name reconnect URLs, and host-authorized room stop with active-room invalidation.

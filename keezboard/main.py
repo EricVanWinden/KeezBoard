@@ -6,6 +6,7 @@ import socket
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
@@ -18,6 +19,7 @@ from keezboard.engine import (
     Player,
     add_player,
     new_room,
+    player_for_name,
     player_for_token,
     play_action,
     public_state,
@@ -34,6 +36,7 @@ class CreateRoomRequest(BaseModel):
 class JoinRoomRequest(BaseModel):
     display_name: str = Field(min_length=1, max_length=24)
     player_token: str | None = None
+    reconnect_by_name: bool = False
 
 
 class SeatOrderRequest(BaseModel):
@@ -78,6 +81,14 @@ class Connections:
         for websocket in disconnected:
             self.remove(websocket)
 
+    async def close_all(self) -> None:
+        for websocket in list(self._players):
+            try:
+                await websocket.close(code=1008, reason="Room no longer exists.")
+            except (RuntimeError, WebSocketDisconnect):
+                pass
+        self._players.clear()
+
 
 store = StateStore()
 connections = Connections()
@@ -121,6 +132,7 @@ async def create_room(body: CreateRoomRequest, request: Request) -> dict[str, An
     return {
         "state": _view_state(state, host_player, host=True),
         "player_token": host_player.token,
+        "player_url": _player_url(state.code, host_player.name, request),
         "host_token": state.host_token,
         "invite_url": _invite_url(state.code, request),
     }
@@ -131,18 +143,21 @@ async def join_room(code: str, body: JoinRoomRequest, request: Request) -> dict[
     async with mutation_lock:
         state = _get_game(request, code)
         player = player_for_token(state, body.player_token or "") if body.player_token else None
+        if player is None and body.reconnect_by_name:
+            player = player_for_name(state, body.display_name)
         if player is None:
             try:
                 player = add_player(state, body.display_name)
             except GameError as error:
                 raise HTTPException(status_code=400, detail=str(error)) from error
             store.save(state)
-        elif player.name != body.display_name.strip():
+        elif player.name.casefold() != body.display_name.strip().casefold():
             raise HTTPException(status_code=400, detail="That reconnect token belongs to another display name.")
     await connections.broadcast(state)
     return {
         "state": _view_state(state, player, host=player.id == state.host_player_id),
         "player_token": player.token,
+        "player_url": _player_url(state.code, player.name, request),
         "invite_url": _invite_url(state.code, request),
     }
 
@@ -156,6 +171,7 @@ async def get_state(
     state = _get_game(request, code)
     player = _player_from_token(state, player_token)
     result = _view_state(state, player, host=player.id == state.host_player_id)
+    result["player_url"] = _player_url(state.code, player.name, request)
     result["invite_url"] = _invite_url(state.code, request)
     return result
 
@@ -197,6 +213,21 @@ async def begin_game(
     await connections.broadcast(state)
     viewer = next(player for player in state.players if player.id == state.host_player_id)
     return _view_state(state, viewer, host=True)
+
+
+@app.post("/api/rooms/{code}/stop")
+async def stop_room(
+    code: str,
+    request: Request,
+    host_token: str | None = Header(default=None, alias="X-Host-Token"),
+) -> dict[str, Any]:
+    async with mutation_lock:
+        state = _get_game(request, code)
+        _require_host(state, host_token)
+        request.app.state.game = None
+        store.delete()
+    await connections.close_all()
+    return {"stopped": True, "detail": "Room no longer exists."}
 
 
 @app.post("/api/rooms/{code}/move")
@@ -278,6 +309,12 @@ def _view_state(state: GameState, viewer: Player, host: bool) -> dict[str, Any]:
 def _invite_url(code: str, request: Request) -> str:
     port = request.url.port or 8000
     return f"http://{_lan_address()}:{port}/?room={code}"
+
+
+def _player_url(code: str, name: str, request: Request) -> str:
+    port = request.url.port or 8000
+    query = urlencode({"room": code, "name": name})
+    return f"http://{_lan_address()}:{port}/?{query}"
 
 
 def _lan_address() -> str:

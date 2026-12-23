@@ -68,6 +68,8 @@ def add_player(state: GameState, display_name: str) -> Player:
     if len(state.players) >= 8:
         raise GameError("This room already has eight players.")
     name = _validate_name(display_name)
+    if any(player.name.casefold() == name.casefold() for player in state.players):
+        raise GameError("That display name is already in use in this room.")
     player = Player(
         id=secrets.token_urlsafe(9),
         name=name,
@@ -108,6 +110,14 @@ def start_game(state: GameState) -> None:
 def player_for_token(state: GameState, token: str) -> Player | None:
     return next(
         (player for player in state.players if secrets.compare_digest(player.token, token)),
+        None,
+    )
+
+
+def player_for_name(state: GameState, display_name: str) -> Player | None:
+    name = display_name.strip().casefold()
+    return next(
+        (player for player in state.players if player.name.strip().casefold() == name),
         None,
     )
 
@@ -285,10 +295,16 @@ def _deal_next(state: GameState) -> None:
             player.hand.append(state.deck.pop())
 
     for player in state.players:
-        if not any(card["rank"] in ("A", "K") for card in player.hand):
+        has_usable_pawn = any(
+            0 <= position < _track_length(state) for position in player.pawns
+        )
+        if not has_usable_pawn and not any(
+            card["rank"] in ("A", "K") for card in player.hand
+        ):
+            discarded_ranks = ", ".join(card["rank"] for card in player.hand)
             state.discard_pile.extend(player.hand)
             player.hand.clear()
-            _add_notice(state, f"{player.name} had no Ace or King and discarded their hand.")
+            _add_notice(state, f"{player.name} had no Ace or King and discarded hand ({discarded_ranks}).")
 
 
 def _new_deck(cycle: int, player_count: int) -> list[dict[str, str]]:
@@ -318,9 +334,10 @@ def _seek_turn(state: GameState, after_seat: int) -> None:
             if not player.hand:
                 continue
             if not any(_legal_actions_for_card(state, player, card) for card in player.hand):
+                discarded_ranks = ", ".join(card["rank"] for card in player.hand)
                 state.discard_pile.extend(player.hand)
                 player.hand.clear()
-                _add_notice(state, f"{player.name} had no legal move; their hand was discarded.")
+                _add_notice(state, f"{player.name} had no legal move; hand was discarded ({discarded_ranks}).")
                 continue
             state.current_seat = seat
             found = True
@@ -376,7 +393,7 @@ def _legal_actions_for_card(
     if rank == "J":
         for owner in controlled:
             for pawn_index, position in enumerate(owner.pawns):
-                if position < 0 or position >= _track_length(state) or _is_protected(state, owner, pawn_index):
+                if position < 0 or position >= _track_length(state):
                     continue
                 for target in state.players:
                     if target.id == owner.id:
