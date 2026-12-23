@@ -25,10 +25,14 @@ Playing from outside the home network, phone support, multiple simultaneous game
 
 ### Room and seating
 
-- The host starts the server from a CLI or IDE and creates one private room.
+- The host starts the server from a CLI or IDE and creates one private room at a time.
+- The host can stop the current room at any time, including during a game, and create a new room.
+- Creating a new room after stopping the current one assigns a new room code and permanently invalidates the old code. The stopped room is no longer available to resume.
 - The host joins the game as the first player; the host's seat can be reordered before starting.
 - The room code and invite link are available for the host to share using their own email app. The link includes the host PC's local network address and room code.
 - A player with the invite can claim an open seat without host approval, using a display name only.
+- Player display names must be unique within a room. After claiming a seat, the player receives a reusable player-specific URL that includes the room code and their URL-encoded display name.
+- Opening a player's URL reconnects to that player's existing seat; it must not claim another seat or create a duplicate player. Closing a tab does not remove its player from the room.
 - The game supports 3–8 players. The host may reorder seats before starting and decides when to start. Seat order is locked after start.
 - For even player counts, opposite seats are partners. For odd counts, players compete individually.
 - Turn order follows the seating order. The first player rotates for each new deal.
@@ -64,13 +68,15 @@ Playing from outside the home network, phone support, multiple simultaneous game
 ### Connectivity, privacy, and recovery
 
 - Invite links and room codes work only for players on the same home network.
+- If a user enters an invalidated room code or opens a player URL for that room, show a screen stating that the room no longer exists.
 - Each browser instance displays only that player's cards. This is display-level privacy; someone using the same computer may inspect another browser tab.
 - If a player disconnects, play continues until that player's turn, then waits for reconnection.
-- Save room and game state automatically. After a server restart, restore the room code, players, seats, cards, and current turn so the game can resume.
+- A player can close their tab and later reopen their player-specific URL to reconnect to the same seat.
+- Save room and game state automatically. After a server restart, restore the room code, players, seats, player-specific URLs, cards, and current turn so the game can resume.
 
 ## Acceptance criteria
 
-1. **AC1 — Start and join:** The host starts the Python server from a CLI or IDE and creates a room. From PC and tablet browsers on the same home network, 3–8 players can join through the room code or LAN link using display names, without accounts or host approval.
+1. **AC1 — Start and join:** The host starts the Python server from a CLI or IDE and creates a room. From PC and tablet browsers on the same home network, 3–8 players can join through the room code or LAN link using unique display names, without accounts or host approval. After claiming a seat, each player receives a reusable URL containing the room code and their URL-encoded display name.
 2. **AC2 — Lobby:** The host can reorder seats and start the game. The game cannot start with fewer than 3 or more than 8 players. Seat order is locked after start, and opposite seats are partners in even-player games.
 3. **AC3 — Board layouts:** Every supported player count renders 16 track, 4 home, and 4 waiting positions per player. The 4-, 6-, and 8-player layouts use the specified pieces; 3-, 5-, and 7-player layouts are custom and navigable.
 4. **AC4 — Deck and dealing:** Before play, the server creates one 13-card suit set per player, repeats suits as needed, and shuffles the combined deck. It deals 5, 4, and 4 cards per player over three deals, rotates the first player each deal, then collects and reshuffles the cards.
@@ -78,8 +84,10 @@ Playing from outside the home network, phone support, multiple simultaneous game
 6. **AC6 — No legal move:** When a player has no legal move, the server automatically discards that player's remaining hand and notifies them.
 7. **AC7 — Victory:** An odd-player game ends when a player gets all four pawns home. A paired game ends when the team achieves the documented win condition.
 8. **AC8 — Card privacy:** Each browser instance displays only its player's cards.
-9. **AC9 — Disconnect and resume:** A disconnected player can reconnect; their turn waits if they have not returned by the time it is due. After a server restart, the game resumes with its room code, players, cards, seats, and current turn.
+9. **AC9 — Disconnect and resume:** A disconnected player can reconnect; their turn waits if they have not returned by the time it is due. Reopening a player's URL, including after closing its tab or restarting the server, reconnects to the same seat without creating a duplicate player. After a server restart, the game resumes with its room code, players, player URLs, cards, seats, and current turn.
 10. **AC10 — Device and network scope:** The game works in current mainstream PC and tablet browsers on the home network. Phone-sized screens and access from outside the home network are not required.
+11. **AC11 — Player-specific URLs:** Each room rejects a display name already claimed by another player. Each claimed seat has a reusable URL with the room code and URL-encoded player name; opening it restores that player's existing seat rather than claiming another seat.
+12. **AC12 — Stop and replace room:** The host can stop a room at any point and create a new one. The new room has a different code, and the previous room cannot be resumed. Entering the old code or opening an old player URL displays a screen stating that the room no longer exists.
 
 ## Verification record
 
@@ -106,3 +114,5 @@ Playing from outside the home network, phone support, multiple simultaneous game
 
 - 2026-11-16: Clarified that the host automatically occupies the first player seat when creating a room, per developer decision.
 - 2026-11-16: Per developer confirmation, standard 4/6/8-player layouts render 90- and 180-degree pieces as circular track sectors with a 1:2 angular-width ratio.
+- 2026-12-23: Clarified that player names are unique within a room and that a player-specific URL can be reopened to reconnect to the same seat, including after a server restart.
+- 2026-12-23: Clarified that the host can stop a room at any time, replace it with a new room code, and that the old room is no longer resumable and displays a not-found screen.
