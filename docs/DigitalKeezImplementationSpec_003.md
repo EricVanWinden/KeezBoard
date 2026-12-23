@@ -1,6 +1,6 @@
 # PBI 003: Train a Keez RL model with PettingZoo
 
-Status: Draft
+Status: Implemented 2026-12-23. Historical, may be outdated; ADRs and code are authoritative.
 
 - Work item: PBI 003, `Train a Keez RL model with PettingZoo` (ID unavailable; no Azure DevOps work item used)
 - Requirements source: [DigitalKeezRequirements_003.md](DigitalKeezRequirements_003.md), developer-confirmed 2026-12-23

@@ -28,3 +28,16 @@ not supported. See [DigitalKeezImplementationSpec.md](docs/DigitalKeezImplementa
 for the approved requirements and [KeezBoardRulesEnglish.md](docs/KeezBoardRulesEnglish.md)
 for the source rules. If three consecutive deals have no legal moves, the game
 stalls and the host can create a new room.
+
+## Train a Keez policy
+
+The PBI 003 training package is separate from runtime gameplay code:
+
+```powershell
+python -m keezboard.training.cli --timesteps 1000 --output-path model-assets
+```
+
+Training writes `policy.zip` and `benchmark-report.json` under
+`model-assets/<run-id>/`. Use `--seed-list` to provide evaluation seeds,
+`--evaluation-rounds` to limit 20-seed coverage, `--alpha` for the benchmark
+threshold, and `--run-id` for a stable directory name.

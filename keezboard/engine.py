@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import random
 import secrets
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -42,6 +43,7 @@ class GameState:
     discard_pile: list[dict[str, str]] = field(default_factory=list)
     winner_player_ids: list[str] = field(default_factory=list)
     notices: list[str] = field(default_factory=list)
+    deck_rng: random.Random | None = field(default=None, repr=False, compare=False)
 
 
 def new_room(host_name: str) -> GameState:
@@ -91,7 +93,7 @@ def reorder_seats(state: GameState, player_ids: list[str]) -> None:
         by_id[player_id].seat = seat
 
 
-def start_game(state: GameState) -> None:
+def start_game(state: GameState, seed: int | None = None) -> None:
     if state.status != "lobby":
         raise GameError("This room has already started.")
     if not 3 <= len(state.players) <= 8:
@@ -103,6 +105,7 @@ def start_game(state: GameState) -> None:
     state.first_seat = 0
     state.winner_player_ids.clear()
     state.notices.clear()
+    state.deck_rng = random.Random(seed) if seed is not None else None
     _deal_next(state)
     _seek_turn(state, state.first_seat - 1)
 
@@ -269,13 +272,13 @@ def _piece_types(player_count: int) -> list[str]:
 def _deal_next(state: GameState) -> None:
     if state.deal_number == 0:
         state.deal_in_cycle = 1
-        state.deck = _new_deck(state.deal_number + 1, len(state.players))
+        state.deck = _new_deck(state.deal_number + 1, len(state.players), state.deck_rng)
         state.discard_pile.clear()
         state.first_seat = 0
         state.hand_size = 5
     elif state.deal_in_cycle == 3:
         state.deal_in_cycle = 1
-        state.deck = _new_deck(state.deal_number + 1, len(state.players))
+        state.deck = _new_deck(state.deal_number + 1, len(state.players), state.deck_rng)
         state.discard_pile.clear()
         state.first_seat = (state.first_seat + 1) % len(state.players)
         state.hand_size = 5
@@ -307,7 +310,11 @@ def _deal_next(state: GameState) -> None:
             _add_notice(state, f"{player.name} had no Ace or King and discarded hand ({discarded_ranks}).")
 
 
-def _new_deck(cycle: int, player_count: int) -> list[dict[str, str]]:
+def _new_deck(
+    cycle: int,
+    player_count: int,
+    rng: random.Random | None = None,
+) -> list[dict[str, str]]:
     cards = [
         {
             "id": f"{cycle}-{player_index}-{rank}",
@@ -317,7 +324,10 @@ def _new_deck(cycle: int, player_count: int) -> list[dict[str, str]]:
         for player_index in range(player_count)
         for rank in RANKS
     ]
-    secrets.SystemRandom().shuffle(cards)
+    if rng is None:
+        secrets.SystemRandom().shuffle(cards)
+    else:
+        rng.shuffle(cards)
     return cards
 
 
