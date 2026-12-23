@@ -52,7 +52,7 @@ Playing from outside the home network, phone support, multiple simultaneous game
 - At the start of each three-deal cycle, create a combined deck with one 13-card suit set per player. Repeat suits for player counts above four.
 - Shuffle the complete deck before dealing.
 - Deal 5 cards per player, then 4, then 4. After the third deal, collect and reshuffle the cards for the next cycle.
-- A player with no Ace or King at the start of a deal discards their whole hand and waits for the next deal.
+- A player with no Ace or King at the start of a deal discards their whole hand only if they have no pawns on the track; otherwise, they keep their hand to move those pawns.
 
 ### Rules and moves
 
