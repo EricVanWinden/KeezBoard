@@ -68,6 +68,8 @@ def add_player(state: GameState, display_name: str) -> Player:
     if len(state.players) >= 8:
         raise GameError("This room already has eight players.")
     name = _validate_name(display_name)
+    if any(player.name.casefold() == name.casefold() for player in state.players):
+        raise GameError("That display name is already in use in this room.")
     player = Player(
         id=secrets.token_urlsafe(9),
         name=name,
@@ -108,6 +110,14 @@ def start_game(state: GameState) -> None:
 def player_for_token(state: GameState, token: str) -> Player | None:
     return next(
         (player for player in state.players if secrets.compare_digest(player.token, token)),
+        None,
+    )
+
+
+def player_for_name(state: GameState, display_name: str) -> Player | None:
+    name = display_name.strip().casefold()
+    return next(
+        (player for player in state.players if player.name.strip().casefold() == name),
         None,
     )
 

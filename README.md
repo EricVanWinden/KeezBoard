@@ -17,6 +17,11 @@ through the host PC's private-network firewall. The host's game state is saved
 to `keezboard.sqlite3` in the server's working directory and restored after a
 restart.
 
+Display names must be unique within the room. Each claimed seat has a reusable
+player-specific LAN URL that reconnects to the same seat. The host can stop the
+room at any time; the old room code and player URLs are then invalid and the next
+room receives a different code.
+
 The server supports one active room and uses display names rather than accounts.
 Outside-network play, multiple simultaneous games, and phone-sized screens are
 not supported. See [DigitalKeezImplementationSpec.md](docs/DigitalKeezImplementationSpec.md)

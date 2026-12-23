@@ -47,3 +47,8 @@ class StateStore:
                     """,
                     (payload,),
                 )
+
+    def delete(self) -> None:
+        with closing(sqlite3.connect(self.path)) as connection:
+            with connection:
+                connection.execute("DELETE FROM active_game WHERE id = 1")

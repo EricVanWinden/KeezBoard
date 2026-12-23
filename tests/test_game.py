@@ -7,7 +7,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 from keezboard import engine
-from keezboard.engine import GameError, add_player, legal_actions, new_room, play_action
+from keezboard.engine import (
+    GameError,
+    add_player,
+    legal_actions,
+    new_room,
+    play_action,
+    player_for_name,
+)
 from keezboard.storage import StateStore
 
 
@@ -26,6 +33,14 @@ def make_card(card_id: str, rank: str) -> dict[str, str]:
 
 
 class GameEngineTests(unittest.TestCase):
+    def test_display_names_are_unique_and_can_reconnect_by_name(self) -> None:
+        state = new_room("Eric")
+        with self.assertRaisesRegex(GameError, "already in use"):
+            add_player(state, "ERIC")
+        player = add_player(state, "Jamie")
+        self.assertIs(player_for_name(state, "jamie"), player)
+        self.assertIsNone(player_for_name(state, "Unknown"))
+
     def test_start_requires_three_players_and_seven_succeeds(self) -> None:
         state = build_state(2)
         state.status = "lobby"
@@ -316,6 +331,17 @@ class GameEngineTests(unittest.TestCase):
         self.assertEqual(restored.code, state.code)
         self.assertEqual(restored.players[0].hand, state.players[0].hand)
         self.assertEqual(restored.players[0].pawns, state.players[0].pawns)
+
+    def test_stopped_room_state_is_deleted(self) -> None:
+        state = build_state(3)
+        with tempfile.TemporaryDirectory() as directory:
+            store = StateStore(Path(directory) / "game.sqlite3")
+            store.initialize()
+            store.save(state)
+            store.delete()
+            restored = store.load()
+
+        self.assertIsNone(restored)
 
 
 if __name__ == "__main__":
