@@ -13,6 +13,23 @@ from keezboard.training.guidelines import DEFAULT_GUIDELINE_WEIGHTS
 
 DEFAULT_SEEDS = list(range(1000, 1020))
 DEFAULT_TUNING_SEEDS = list(range(2000, 2005))
+TRIAL_16_HYPERPARAMETERS: dict[str, int | float] = {
+    "learning_rate": 0.0000189820,
+    "gamma": 0.9631069,
+    "gae_lambda": 0.9094121,
+    "ent_coef": 2.65480e-06,
+    "clip_range": 0.2002111,
+    "n_steps": 2048,
+    "batch_size": 32,
+}
+TRIAL_16_GUIDELINE_WEIGHTS = {
+    "team_progress": 0.00228266,
+    "team_pawn_loss_penalty": 2.376811,
+    "opponent_pawn_loss_reward": 0.2622260,
+    "partner_block_penalty": 1.009098,
+    "four_card_near_home_bonus": 0.208905,
+    "keep_start_penalty": 0.091153,
+}
 GUIDELINE_WEIGHT_RANGES = {
     "team_progress": (0.001, 0.1, True),
     "team_pawn_loss_penalty": (1.0, 5.0, True),
@@ -31,6 +48,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--evaluation-rounds", type=int, default=20)
     parser.add_argument("--alpha", type=float, default=0.05)
     parser.add_argument("--run-id", default=None)
+    parser.add_argument(
+        "--trial-16",
+        action="store_true",
+        help="Train with the recorded PPO parameters and guideline weights from Optuna trial 16.",
+    )
     parser.add_argument(
         "--optuna-trials",
         type=int,
@@ -183,7 +205,10 @@ def optimize_hyperparameters(args: argparse.Namespace) -> dict[str, Any]:
         "enabled": True,
         "sampler": "TPESampler",
         "startup_trials": startup_trials,
-        "objective": "mean paired policy-minus-baseline team pawn difference",
+        "objective": (
+            "mean paired policy-minus-baseline score using team pawn difference "
+            "with win bonus and opponent-win penalty"
+        ),
         "tuning_timesteps": tuning_timesteps,
         "tuning_seed_list": list(args.tuning_seeds),
         "best_value": study.best_value,
@@ -213,6 +238,8 @@ def optimize_hyperparameters(args: argparse.Namespace) -> dict[str, Any]:
 def run(args: argparse.Namespace) -> dict[str, Any]:
     if args.optuna_trials < 0:
         raise ValueError("--optuna-trials must be zero or greater.")
+    if args.trial_16 and args.optuna_trials:
+        raise ValueError("--trial-16 cannot be combined with --optuna-trials.")
     if args.optuna_trials and args.tuning_timesteps is not None and args.tuning_timesteps <= 0:
         raise ValueError("--tuning-timesteps must be greater than zero.")
 
@@ -220,15 +247,26 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     output_dir = args.output_path / run_id
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    optimization = (
-        optimize_hyperparameters(args)
-        if args.optuna_trials
-        else {
+    if args.trial_16:
+        optimization = {
+            "enabled": False,
+            "source": "recorded_optuna_trial",
+            "trial_number": 16,
+            "best_value": 0.650,
+            "recorded_score_metric": (
+                "mean paired team pawn difference before the win/loss adjustment"
+            ),
+            "best_params": dict(TRIAL_16_HYPERPARAMETERS),
+            "best_guideline_weights": dict(TRIAL_16_GUIDELINE_WEIGHTS),
+        }
+    elif args.optuna_trials:
+        optimization = optimize_hyperparameters(args)
+    else:
+        optimization = {
             "enabled": False,
             "best_params": {},
             "best_guideline_weights": dict(DEFAULT_GUIDELINE_WEIGHTS),
         }
-    )
     hyperparameters = optimization["best_params"]
     guideline_weights = optimization["best_guideline_weights"]
     policy_path = train_policy(

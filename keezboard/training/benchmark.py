@@ -8,10 +8,15 @@ from keezboard import engine
 
 
 Policy = Callable[[Any, list[dict[str, Any]]], dict[str, Any] | int]
+WIN_BONUS = 4
+LOSS_PENALTY = 4
 
 
-def _new_evaluation_state(seed: int) -> engine.GameState:
-    state = engine.new_room("Player 1")
+def _new_evaluation_state(
+    seed: int,
+    notice_limit: int = engine.DEFAULT_NOTICE_LIMIT,
+) -> engine.GameState:
+    state = engine.new_room("Player 1", notice_limit=notice_limit)
     for number in range(2, 5):
         engine.add_player(state, f"Player {number}")
     engine.start_game(state, seed=seed)
@@ -35,13 +40,36 @@ def team_pawn_difference(state: engine.GameState, seats: tuple[int, int]) -> int
     return team_home - opponent_home
 
 
+def benchmark_score(state: engine.GameState, seats: tuple[int, int]) -> int:
+    score = team_pawn_difference(state, seats)
+    if state.winner_player_ids:
+        winning_seats = {
+            player.seat
+            for player in state.players
+            if player.id in state.winner_player_ids
+        }
+        score += WIN_BONUS if winning_seats.issubset(seats) else -LOSS_PENALTY
+    return score
+
+
 def run_round(
     seed: int,
     policy_seats: tuple[int, int],
     policy: Policy | None = None,
     rng: random.Random | None = None,
+    notice_limit: int = engine.DEFAULT_NOTICE_LIMIT,
 ) -> int:
-    state = _new_evaluation_state(seed)
+    state = _new_evaluation_state(seed, notice_limit)
+    return _play_round(state, policy_seats, policy, rng, seed)[0]
+
+
+def _play_round(
+    state: engine.GameState,
+    policy_seats: tuple[int, int],
+    policy: Policy | None,
+    rng: random.Random | None,
+    seed: int,
+) -> tuple[int, list[str]]:
     move_rng = rng or random.Random(seed)
     while state.status == "playing":
         player = engine._player_at_seat(state, state.current_seat)
@@ -57,7 +85,7 @@ def run_round(
         else:
             action = move_rng.choice(actions)
         engine.play_action(state, player, action)
-    return team_pawn_difference(state, policy_seats)
+    return benchmark_score(state, policy_seats), list(state.notices)
 
 
 def benchmark_random(seeds: list[int], policy_seats: tuple[int, int] = (0, 2)):
@@ -86,22 +114,45 @@ def paired_benchmark(
     seeds: list[int],
     policy: Policy,
     alpha: float = 0.05,
+    notice_limit: int = engine.DEFAULT_NOTICE_LIMIT,
 ) -> dict[str, Any]:
     orientations = [(0, 2), (1, 3)]
-    baseline_by_orientation = {
-        f"{seats[0]}-{seats[1]}": [
-            run_round(seed, seats, policy=None, rng=random.Random(seed))
+    baseline_by_orientation: dict[str, list[int]] = {}
+    policy_by_orientation: dict[str, list[int]] = {}
+    baseline_events: dict[str, list[dict[str, Any]]] = {}
+    policy_events: dict[str, list[dict[str, Any]]] = {}
+    for seats in orientations:
+        orientation = f"{seats[0]}-{seats[1]}"
+        baseline_rounds = [
+            _play_round(
+                _new_evaluation_state(seed, notice_limit),
+                seats,
+                None,
+                random.Random(seed),
+                seed,
+            )
             for seed in seeds
         ]
-        for seats in orientations
-    }
-    policy_by_orientation = {
-        f"{seats[0]}-{seats[1]}": [
-            run_round(seed, seats, policy=policy, rng=random.Random(seed))
+        policy_rounds = [
+            _play_round(
+                _new_evaluation_state(seed, notice_limit),
+                seats,
+                policy,
+                random.Random(seed),
+                seed,
+            )
             for seed in seeds
         ]
-        for seats in orientations
-    }
+        baseline_by_orientation[orientation] = [score for score, _ in baseline_rounds]
+        policy_by_orientation[orientation] = [score for score, _ in policy_rounds]
+        baseline_events[orientation] = [
+            {"seed": seed, "notices": notices}
+            for seed, (_, notices) in zip(seeds, baseline_rounds)
+        ]
+        policy_events[orientation] = [
+            {"seed": seed, "notices": notices}
+            for seed, (_, notices) in zip(seeds, policy_rounds)
+        ]
 
     baseline_scores = [
         score
@@ -132,13 +183,24 @@ def paired_benchmark(
     return {
         "seed_list": list(seeds),
         "orientations": orientations,
-        "score": "team_pawn_difference",
-        "score_description": "policy team pawns in home minus opponent team pawns in home",
-        "score_range": [-8, 8],
+        "score": "team_pawn_difference_with_outcome_adjustment",
+        "score_description": (
+            "evaluated team pawns in home minus opponent team pawns in home, "
+            f"plus {WIN_BONUS} for a team win or minus {LOSS_PENALTY} for an opponent win; "
+            "stalled games receive no win/loss adjustment"
+        ),
+        "score_range": [-12, 12],
+        "win_bonus": WIN_BONUS,
+        "loss_penalty": LOSS_PENALTY,
         "baseline_scores": baseline_scores,
         "policy_scores": policy_scores,
         "baseline_by_orientation": baseline_by_orientation,
         "policy_by_orientation": policy_by_orientation,
+        "events": {
+            "baseline_by_orientation": baseline_events,
+            "policy_by_orientation": policy_events,
+        },
+        "notice_limit": notice_limit,
         "paired_differences": differences,
         "mean_baseline": sum(baseline_scores) / len(baseline_scores),
         "mean_policy": sum(policy_scores) / len(policy_scores),

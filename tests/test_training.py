@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from keezboard import engine
 from keezboard.training.aec_env import KeezAECEnv
-from keezboard.training.benchmark import paired_benchmark, run_round
+from keezboard.training.benchmark import benchmark_score, paired_benchmark, run_round
 from keezboard.training.cli import build_parser, run
 from keezboard.training.guidelines import (
     DEFAULT_GUIDELINE_WEIGHTS,
@@ -130,10 +130,50 @@ class TrainingTests(unittest.TestCase):
         self.assertEqual(len(result["baseline_scores"]), 40)
         self.assertEqual(len(result["policy_scores"]), 40)
         self.assertEqual(len(result["paired_differences"]), 40)
+        policy_events = result["events"]["policy_by_orientation"]["0-2"]
+        self.assertEqual(len(policy_events), len(seeds))
+        self.assertEqual(policy_events[0]["seed"], seeds[0])
+        self.assertTrue(policy_events[0]["notices"])
+        self.assertEqual(result["notice_limit"], 1000)
+        self.assertEqual(result["win_bonus"], 4)
+        self.assertEqual(result["loss_penalty"], 4)
+        self.assertEqual(result["score_range"], [-12, 12])
         for score in result["baseline_scores"] + result["policy_scores"]:
-            self.assertGreaterEqual(score, -8)
-            self.assertLessEqual(score, 8)
+            self.assertGreaterEqual(score, -12)
+            self.assertLessEqual(score, 12)
         self.assertIn(result["status"], ("passed", "experimental/failed"))
+
+    def test_benchmark_score_adds_win_bonus_and_opponent_win_penalty(self) -> None:
+        state = engine.new_room("Player 1")
+        for number in range(2, 5):
+            engine.add_player(state, f"Player {number}")
+        track = engine._track_length(state)
+
+        def set_home_counts(team_home: int, opponent_home: int) -> None:
+            counts = [team_home, opponent_home]
+            for seats, count in zip(((0, 2), (1, 3)), counts):
+                for seat in seats:
+                    player = engine._player_at_seat(state, seat)
+                    pawns_home = min(count, 4)
+                    player.pawns = [track] * pawns_home + [-1] * (4 - pawns_home)
+                    count -= pawns_home
+
+        set_home_counts(8, 1)
+        state.winner_player_ids = [state.players[0].id, state.players[2].id]
+        win_against_one = benchmark_score(state, (0, 2))
+
+        set_home_counts(8, 7)
+        win_against_seven = benchmark_score(state, (0, 2))
+        self.assertEqual(win_against_one, 11)
+        self.assertEqual(win_against_seven, 5)
+        self.assertGreater(win_against_one, win_against_seven)
+
+        set_home_counts(7, 8)
+        state.winner_player_ids = [state.players[1].id, state.players[3].id]
+        self.assertEqual(benchmark_score(state, (0, 2)), -5)
+
+        state.winner_player_ids.clear()
+        self.assertEqual(benchmark_score(state, (0, 2)), -1)
 
     def test_guideline_reward_penalizes_discarding_a_teammate_pawn(self) -> None:
         state = engine.new_room("Player 1")
@@ -212,6 +252,71 @@ class TrainingTests(unittest.TestCase):
             self.assertIn("policy_scores", report)
             self.assertIn("p_value", report)
             self.assertIn(report["status"], ("passed", "experimental/failed"))
+
+    def test_cli_can_train_with_recorded_trial_16_settings_without_optuna(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            args = build_parser().parse_args([
+                "--trial-16",
+                "--timesteps", "1",
+                "--output-path", directory,
+                "--seed-list", "1000",
+                "--evaluation-rounds", "1",
+                "--run-id", "trial-16",
+            ])
+            benchmark_result = {
+                "pass": False,
+                "experimental": True,
+                "status": "experimental/failed",
+            }
+            expected_hyperparameters = {
+                "learning_rate": 0.0000189820,
+                "gamma": 0.9631069,
+                "gae_lambda": 0.9094121,
+                "ent_coef": 2.65480e-06,
+                "clip_range": 0.2002111,
+                "n_steps": 2048,
+                "batch_size": 32,
+            }
+            expected_guideline_weights = {
+                "team_progress": 0.00228266,
+                "team_pawn_loss_penalty": 2.376811,
+                "opponent_pawn_loss_reward": 0.2622260,
+                "partner_block_penalty": 1.009098,
+                "four_card_near_home_bonus": 0.208905,
+                "keep_start_penalty": 0.091153,
+            }
+
+            with (
+                patch(
+                    "keezboard.training.cli.train_policy",
+                    return_value=Path(directory) / "trial-16" / "policy.zip",
+                ) as train,
+                patch("keezboard.training.cli.load_policy", return_value=lambda *_: 0),
+                patch(
+                    "keezboard.training.cli.paired_benchmark",
+                    return_value=benchmark_result,
+                ),
+            ):
+                report = run(args)
+
+            train.assert_called_once_with(
+                Path(directory) / "trial-16",
+                1,
+                hyperparameters=expected_hyperparameters,
+                guideline_weights=expected_guideline_weights,
+            )
+            self.assertEqual(report["hyperparameters"], expected_hyperparameters)
+            self.assertEqual(report["guideline_weights"], expected_guideline_weights)
+            self.assertEqual(report["optimization"]["trial_number"], 16)
+            self.assertEqual(report["optimization"]["best_value"], 0.650)
+            self.assertFalse(report["optimization"]["enabled"])
+
+            conflicting_args = build_parser().parse_args([
+                "--trial-16",
+                "--optuna-trials", "1",
+            ])
+            with self.assertRaisesRegex(ValueError, "cannot be combined"):
+                run(conflicting_args)
 
     def test_optuna_trials_train_selected_parameters_and_record_search(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

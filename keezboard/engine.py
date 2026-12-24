@@ -11,6 +11,7 @@ SUITS = ("hearts", "diamonds", "clubs", "spades")
 RANKS = ("A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K")
 ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 MAX_EMPTY_DEALS = 3
+DEFAULT_NOTICE_LIMIT = 1000
 
 
 class GameError(ValueError):
@@ -43,10 +44,16 @@ class GameState:
     discard_pile: list[dict[str, str]] = field(default_factory=list)
     winner_player_ids: list[str] = field(default_factory=list)
     notices: list[str] = field(default_factory=list)
+    notice_limit: int = DEFAULT_NOTICE_LIMIT
     deck_rng: random.Random | None = field(default=None, repr=False, compare=False)
 
 
-def new_room(host_name: str) -> GameState:
+def new_room(
+    host_name: str,
+    notice_limit: int = DEFAULT_NOTICE_LIMIT,
+) -> GameState:
+    if notice_limit < 0:
+        raise ValueError("notice_limit must be zero or greater.")
     name = _validate_name(host_name)
     player_id = secrets.token_urlsafe(9)
     player = Player(
@@ -61,6 +68,7 @@ def new_room(host_name: str) -> GameState:
         host_player_id=player_id,
         status="lobby",
         players=[player],
+        notice_limit=notice_limit,
     )
 
 
@@ -225,7 +233,7 @@ def public_state(
             and current.id not in connected_player_ids
         ),
         "winner_player_ids": list(state.winner_player_ids),
-        "notices": list(state.notices[-8:]),
+        "notices": list(state.notices),
         "legal_actions": legal_actions(state, viewer),
     }
 
@@ -717,4 +725,7 @@ def _describe_action(
 
 def _add_notice(state: GameState, message: str) -> None:
     state.notices.append(message)
-    del state.notices[:-20]
+    if state.notice_limit <= 0:
+        state.notices.clear()
+    else:
+        del state.notices[:-state.notice_limit]

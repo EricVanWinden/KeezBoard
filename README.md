@@ -47,5 +47,8 @@ seeds `2000-2004`. `--tuning-timesteps` and `--tuning-seeds` customize trial
 cost and coverage. The selected PPO parameters, guideline weights, and trial
 results are included in the final benchmark report. See
 [policy_guidelines.md](docs/policy_guidelines.md) for the tuned reward terms.
+To train directly with the recorded outcome of Optuna trial 16 without running
+another search, pass `--trial-16` instead of `--optuna-trials`; the exact values
+are listed in [optuna_rl.md](docs/optuna_rl.md).
 Training episodes use reproducible varied deals and random legal opponent
 moves, matching the benchmark conditions more closely.

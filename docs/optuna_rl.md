@@ -85,6 +85,18 @@ not the final held-out benchmark score.
 | 18 | 0.00193510 | 2.699237 | 0.6741567 | 0.932381 | 0.115157 | 0.079822 |
 | 19 | 0.00471880 | 1.696168 | 0.4290443 | 0.616701 | 0.283121 | 0.131689 |
 
+### Current benchmark score
+
+The current benchmark adds 4 points when the evaluated team wins and subtracts
+4 when the opposing team wins, on top of the team pawn difference. A stalled
+game receives no win/loss adjustment. For example, an 8–1 win scores 11, while
+an 8–7 win scores 5. The score range is -12 to 12.
+
+The trial scores above, including trial 16's 0.650, were measured before this
+win/loss adjustment and are not directly comparable to scores from new runs.
+Use `--trial-16` to train with trial 16's recorded parameters and weights
+without running another Optuna search.
+
 ## Relevant implementation
 
 - [Training and Optuna search](../keezboard/training/cli.py): each trial trains

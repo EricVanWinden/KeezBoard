@@ -41,6 +41,28 @@ class GameEngineTests(unittest.TestCase):
         self.assertIs(player_for_name(state, "jamie"), player)
         self.assertIsNone(player_for_name(state, "Unknown"))
 
+    def test_notice_history_uses_configured_limit_and_public_state_includes_it(self) -> None:
+        state = new_room("Player 1", notice_limit=2)
+        for number in range(2, 5):
+            engine.add_player(state, f"Player {number}")
+        state.status = "playing"
+        state.notices = ["first", "second"]
+        engine._add_notice(state, "third")
+
+        self.assertEqual(state.notices, ["second", "third"])
+        self.assertEqual(
+            engine.public_state(state, state.players[0], set(), host=True)["notices"],
+            ["second", "third"],
+        )
+
+        state.notice_limit = 1000
+        state.notices.clear()
+        for index in range(1001):
+            engine._add_notice(state, str(index))
+        self.assertEqual(len(state.notices), 1000)
+        self.assertEqual(state.notices[0], "1")
+        self.assertEqual(state.notices[-1], "1000")
+
     def test_start_requires_three_players_and_seven_succeeds(self) -> None:
         state = build_state(2)
         state.status = "lobby"
