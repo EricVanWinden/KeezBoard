@@ -8,10 +8,19 @@ from pathlib import Path
 from typing import Any
 
 from keezboard.training.benchmark import paired_benchmark
+from keezboard.training.guidelines import DEFAULT_GUIDELINE_WEIGHTS
 
 
 DEFAULT_SEEDS = list(range(1000, 1020))
 DEFAULT_TUNING_SEEDS = list(range(2000, 2005))
+GUIDELINE_WEIGHT_RANGES = {
+    "team_progress": (0.001, 0.1, True),
+    "team_pawn_loss_penalty": (1.0, 5.0, True),
+    "opponent_pawn_loss_reward": (0.05, 1.0, True),
+    "partner_block_penalty": (0.25, 2.0, True),
+    "four_card_near_home_bonus": (0.05, 1.0, True),
+    "keep_start_penalty": (0.05, 1.0, True),
+}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -48,12 +57,13 @@ def train_policy(
     output_dir: Path,
     timesteps: int,
     hyperparameters: dict[str, int | float] | None = None,
+    guideline_weights: dict[str, float] | None = None,
 ) -> Path:
     from sb3_contrib import MaskablePPO
     from keezboard.training.gym_env import KeezGymEnv
 
     policy_path = output_dir / "policy.zip"
-    env = KeezGymEnv(seed=1000)
+    env = KeezGymEnv(seed=1000, guideline_weights=guideline_weights)
     try:
         model = MaskablePPO(
             "MlpPolicy",
@@ -118,6 +128,25 @@ def _suggest_hyperparameters(trial: Any) -> dict[str, int | float]:
     }
 
 
+def _suggest_guideline_weights(trial: Any) -> dict[str, float]:
+    return {
+        name: trial.suggest_float(
+            f"guideline_{name}_weight",
+            low,
+            high,
+            log=log,
+        )
+        for name, (low, high, log) in GUIDELINE_WEIGHT_RANGES.items()
+    }
+
+
+def _guideline_weights_from_params(params: dict[str, Any]) -> dict[str, float]:
+    return {
+        name: params[f"guideline_{name}_weight"]
+        for name in GUIDELINE_WEIGHT_RANGES
+    }
+
+
 def optimize_hyperparameters(args: argparse.Namespace) -> dict[str, Any]:
     import optuna
 
@@ -133,11 +162,13 @@ def optimize_hyperparameters(args: argparse.Namespace) -> dict[str, Any]:
 
     def objective(trial: Any) -> float:
         hyperparameters = _suggest_hyperparameters(trial)
+        guideline_weights = _suggest_guideline_weights(trial)
         with tempfile.TemporaryDirectory(prefix="keez-optuna-") as trial_dir:
             policy_path = train_policy(
                 Path(trial_dir),
                 tuning_timesteps,
                 hyperparameters=hyperparameters,
+                guideline_weights=guideline_weights,
             )
             result = paired_benchmark(
                 args.tuning_seeds,
@@ -156,12 +187,22 @@ def optimize_hyperparameters(args: argparse.Namespace) -> dict[str, Any]:
         "tuning_timesteps": tuning_timesteps,
         "tuning_seed_list": list(args.tuning_seeds),
         "best_value": study.best_value,
-        "best_params": study.best_params,
+        "best_params": {
+            name: value
+            for name, value in study.best_params.items()
+            if not name.startswith("guideline_")
+        },
+        "best_guideline_weights": _guideline_weights_from_params(
+            study.best_params
+        ),
         "trials": [
             {
                 "number": trial.number,
                 "value": trial.value,
                 "params": trial.params,
+                "guideline_weights": _guideline_weights_from_params(
+                    trial.params
+                ),
                 "state": trial.state.name,
             }
             for trial in study.trials
@@ -182,13 +223,19 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     optimization = (
         optimize_hyperparameters(args)
         if args.optuna_trials
-        else {"enabled": False, "best_params": {}}
+        else {
+            "enabled": False,
+            "best_params": {},
+            "best_guideline_weights": dict(DEFAULT_GUIDELINE_WEIGHTS),
+        }
     )
     hyperparameters = optimization["best_params"]
+    guideline_weights = optimization["best_guideline_weights"]
     policy_path = train_policy(
         output_dir,
         args.timesteps,
         hyperparameters=hyperparameters,
+        guideline_weights=guideline_weights,
     )
     policy = load_policy(policy_path)
 
@@ -201,6 +248,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             "output_path": str(output_dir),
             "policy_artifact": str(policy_path),
             "hyperparameters": hyperparameters,
+            "guideline_weights": guideline_weights,
             "optimization": optimization,
             "passed": benchmark["pass"],
             "experimental": benchmark["experimental"],

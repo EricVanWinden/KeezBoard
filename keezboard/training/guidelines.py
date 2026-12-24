@@ -1,16 +1,29 @@
 from __future__ import annotations
 
 import copy
+from collections.abc import Mapping
 from typing import Any
 
 from keezboard import engine
+
+
+DEFAULT_GUIDELINE_WEIGHTS = {
+    "team_progress": 0.01,
+    "team_pawn_loss_penalty": 1.0,
+    "opponent_pawn_loss_reward": 0.25,
+    "partner_block_penalty": 0.25,
+    "four_card_near_home_bonus": 0.25,
+    "keep_start_penalty": 0.25,
+}
 
 
 def shaping_reward(
     state: engine.GameState,
     action: dict[str, Any],
     team_seats: tuple[int, int],
+    weights: Mapping[str, float] | None = None,
 ) -> float:
+    weights = DEFAULT_GUIDELINE_WEIGHTS if weights is None else weights
     simulated = copy.deepcopy(state)
     engine._apply_action(simulated, action)
     opponents = tuple(
@@ -27,10 +40,10 @@ def shaping_reward(
     team_discards = _discarded_pawns(state, simulated, team_seats)
     opponent_discards = _discarded_pawns(state, simulated, opponents)
 
-    reward = 0.01 * (team_progress - opponent_progress)
-    reward -= team_discards
-    reward += 0.25 * opponent_discards
-    reward += 0.25 * (
+    reward = weights["team_progress"] * (team_progress - opponent_progress)
+    reward -= weights["team_pawn_loss_penalty"] * team_discards
+    reward += weights["opponent_pawn_loss_reward"] * opponent_discards
+    reward += weights["partner_block_penalty"] * (
         _partner_block_penalty(state, team_seats, opponents)
         - _partner_block_penalty(simulated, team_seats, opponents)
     )
@@ -49,7 +62,7 @@ def shaping_reward(
         for move in action["moves"]:
             owner = engine._player_by_id(state, move["player_id"])
             if owner.seat in team_seats and owner.pawns[move["pawn"]] in (0, 1, 2):
-                reward += 0.25
+                reward += weights["four_card_near_home_bonus"]
 
     for move in action["moves"]:
         owner = engine._player_by_id(state, move["player_id"])
@@ -59,7 +72,7 @@ def shaping_reward(
         if active_before > 1:
             updated_owner = engine._player_by_id(simulated, owner.id)
             if not any(position == 0 for position in updated_owner.pawns):
-                reward -= 0.25
+                reward -= weights["keep_start_penalty"]
 
     return reward
 

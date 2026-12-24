@@ -10,7 +10,10 @@ from keezboard import engine
 from keezboard.training.aec_env import KeezAECEnv
 from keezboard.training.benchmark import paired_benchmark, run_round
 from keezboard.training.cli import build_parser, run
-from keezboard.training.guidelines import shaping_reward
+from keezboard.training.guidelines import (
+    DEFAULT_GUIDELINE_WEIGHTS,
+    shaping_reward,
+)
 from keezboard.training.gym_env import KeezGymEnv
 
 
@@ -164,6 +167,29 @@ class TrainingTests(unittest.TestCase):
 
         self.assertGreater(shaping_reward(state, action, (0, 2)), 0.8)
 
+    def test_guideline_weight_changes_opponent_discard_reward(self) -> None:
+        state = engine.new_room("Player 1")
+        for number in range(2, 5):
+            engine.add_player(state, f"Player {number}")
+        engine.start_game(state, seed=1000)
+        state.players[0].pawns[0] = 5
+        state.players[1].pawns[0] = 56
+        state.players[0].hand = [{"id": "three", "rank": "3"}]
+        action = {
+            "card_id": "three",
+            "type": "move",
+            "moves": [{"player_id": state.players[0].id, "pawn": 0, "steps": 3}],
+        }
+
+        heavier_opponent_loss_reward = {
+            **DEFAULT_GUIDELINE_WEIGHTS,
+            "opponent_pawn_loss_reward": 1.0,
+        }
+        self.assertGreater(
+            shaping_reward(state, action, (0, 2), heavier_opponent_loss_reward),
+            shaping_reward(state, action, (0, 2)),
+        )
+
     def test_cli_writes_policy_report_and_failed_models_remain_experimental(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
@@ -206,7 +232,12 @@ class TrainingTests(unittest.TestCase):
                 "mean_difference": 0.25,
             }
 
-            def fake_train(output_dir, timesteps, hyperparameters=None):
+            def fake_train(
+                output_dir,
+                timesteps,
+                hyperparameters=None,
+                guideline_weights=None,
+            ):
                 return Path(output_dir) / "policy.zip"
 
             with (
@@ -224,10 +255,22 @@ class TrainingTests(unittest.TestCase):
             self.assertEqual(optimization["startup_trials"], 1)
             self.assertEqual(optimization["tuning_seed_list"], [2000, 2001])
             self.assertEqual(optimization["best_value"], 0.25)
+            self.assertEqual(
+                set(optimization["best_guideline_weights"]),
+                set(DEFAULT_GUIDELINE_WEIGHTS),
+            )
+            self.assertEqual(
+                set(optimization["trials"][0]["guideline_weights"]),
+                set(DEFAULT_GUIDELINE_WEIGHTS),
+            )
             self.assertEqual(train.call_count, 3)
             self.assertEqual(
                 train.call_args.kwargs["hyperparameters"],
                 optimization["best_params"],
+            )
+            self.assertEqual(
+                train.call_args.kwargs["guideline_weights"],
+                optimization["best_guideline_weights"],
             )
             persisted = json.loads(
                 (Path(directory) / "tuned-run" / "benchmark-report.json").read_text(
@@ -236,6 +279,10 @@ class TrainingTests(unittest.TestCase):
             )
             self.assertEqual(persisted["optimization"]["sampler"], "TPESampler")
             self.assertEqual(persisted["hyperparameters"], optimization["best_params"])
+            self.assertEqual(
+                persisted["guideline_weights"],
+                optimization["best_guideline_weights"],
+            )
 
 
 if __name__ == "__main__":

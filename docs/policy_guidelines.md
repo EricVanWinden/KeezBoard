@@ -10,3 +10,22 @@
 - If you have multiple pawns on the board, keep one pawn on the starting position as long as possible. It cannot be discarded, opponents cannot pass it and it cannot be swapped by a Jack.  
 - If you have a 4 card and you have a pawn at position 0, 1 or 2 use the 4 card for that pawn. It will bring the pawn to a position very close to home.  
 - If you have a J card, use it to bring your own pawn closer to home. Swap with a teammate pawn that will bring also that pawn closer to his home, or with an opponents pawn that brings that pawn further away from their home.
+
+## Training reward weights
+
+Optuna tunes these shaping weights together with PPO hyperparameters. The
+team-pawn-loss penalty is constrained to at least `1.0` so search cannot remove
+the penalty for discarding a teammate's pawn. These reward weights guide
+training; the engine's legal-action rules remain authoritative.
+
+| Reward term | Default | Optuna range |
+|---|---:|---:|
+| Team progress (including reducing opponent progress) | 0.01 | 0.001-0.1 |
+| Team pawn loss penalty | 1.0 | 1.0-5.0 |
+| Opponent pawn loss reward | 0.25 | 0.05-1.0 |
+| Partner blocking penalty | 0.25 | 0.25-2.0 |
+| Four-card near-home bonus | 0.25 | 0.05-1.0 |
+| Keep-a-pawn-on-start penalty | 0.25 | 0.05-1.0 |
+
+Progress and pawn-loss terms also score Jack swaps according to their resulting
+team/opponent positions.

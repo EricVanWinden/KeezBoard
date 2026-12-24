@@ -40,10 +40,12 @@ python -m keezboard.training.cli --timesteps 1000 --output-path model-assets
 Training writes `policy.zip` and `benchmark-report.json` under
 `model-assets/<run-id>/`. Use `--seed-list` to provide evaluation seeds,
 `--evaluation-rounds` to limit 20-seed coverage, `--alpha` for the benchmark
-threshold, and `--run-id` for a stable directory name. To tune PPO
-hyperparameters first, add `--optuna-trials 10`; each trial trains for one fifth
-of the requested timesteps by default and is scored on separate seeds
-`2000-2004`. `--tuning-timesteps` and `--tuning-seeds` customize trial cost and
-coverage. The selected parameters and trial results are included in the final
-benchmark report. Training episodes use reproducible varied deals and random
-legal opponent moves, matching the benchmark conditions more closely.
+threshold, and `--run-id` for a stable directory name. To tune PPO and policy
+guideline reward weights, add `--optuna-trials 20` or more; each trial trains
+for one fifth of the requested timesteps by default and is scored on separate
+seeds `2000-2004`. `--tuning-timesteps` and `--tuning-seeds` customize trial
+cost and coverage. The selected PPO parameters, guideline weights, and trial
+results are included in the final benchmark report. See
+[policy_guidelines.md](docs/policy_guidelines.md) for the tuned reward terms.
+Training episodes use reproducible varied deals and random legal opponent
+moves, matching the benchmark conditions more closely.

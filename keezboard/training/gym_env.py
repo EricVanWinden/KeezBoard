@@ -9,15 +9,28 @@ from gymnasium import spaces
 
 from keezboard import engine
 from keezboard.training.aec_env import KeezAECEnv, ACTION_SIZE
-from keezboard.training.guidelines import shaping_reward
+from keezboard.training.guidelines import (
+    DEFAULT_GUIDELINE_WEIGHTS,
+    shaping_reward,
+)
 
 
 class KeezGymEnv(gym.Env):
     metadata = {"render_modes": ["ansi"]}
 
-    def __init__(self, seed: int = 1000, team_seats: tuple[int, int] = (0, 2)):
+    def __init__(
+        self,
+        seed: int = 1000,
+        team_seats: tuple[int, int] = (0, 2),
+        guideline_weights: dict[str, float] | None = None,
+    ):
         super().__init__()
         self.team_seats = team_seats
+        self.guideline_weights = dict(
+            DEFAULT_GUIDELINE_WEIGHTS
+            if guideline_weights is None
+            else guideline_weights
+        )
         self._initial_seed = seed
         self._opponent_rng = random.Random(seed)
         self.aec = KeezAECEnv(seed=seed, team_seats=team_seats)
@@ -51,6 +64,7 @@ class KeezGymEnv(gym.Env):
                 state,
                 actions[action] if 0 <= action < len(actions) else actions[0],
                 self.team_seats,
+                self.guideline_weights,
             )
             if actions
             else 0.0
