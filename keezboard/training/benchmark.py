@@ -26,6 +26,15 @@ def combined_pawns_in_home(state: engine.GameState, seats: tuple[int, int]) -> i
     )
 
 
+def team_pawn_difference(state: engine.GameState, seats: tuple[int, int]) -> int:
+    team_home = combined_pawns_in_home(state, seats)
+    opponent_seats = tuple(
+        seat for seat in range(len(state.players)) if seat not in seats
+    )
+    opponent_home = combined_pawns_in_home(state, opponent_seats)
+    return team_home - opponent_home
+
+
 def run_round(
     seed: int,
     policy_seats: tuple[int, int],
@@ -48,7 +57,7 @@ def run_round(
         else:
             action = move_rng.choice(actions)
         engine.play_action(state, player, action)
-    return combined_pawns_in_home(state, policy_seats)
+    return team_pawn_difference(state, policy_seats)
 
 
 def benchmark_random(seeds: list[int], policy_seats: tuple[int, int] = (0, 2)):
@@ -123,6 +132,9 @@ def paired_benchmark(
     return {
         "seed_list": list(seeds),
         "orientations": orientations,
+        "score": "team_pawn_difference",
+        "score_description": "policy team pawns in home minus opponent team pawns in home",
+        "score_range": [-8, 8],
         "baseline_scores": baseline_scores,
         "policy_scores": policy_scores,
         "baseline_by_orientation": baseline_by_orientation,

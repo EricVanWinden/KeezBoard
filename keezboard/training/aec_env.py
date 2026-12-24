@@ -153,7 +153,7 @@ class KeezAECEnv(AECEnv):
         seat = int(agent.rsplit("_", 1)[1])
         player = engine._player_at_seat(self.state, seat)
         actions = engine.legal_actions(self.state, player)
-        previous_team_home = self._combined_team_home(self.team_seats)
+        previous_team_score = self._team_pawn_difference(self.team_seats)
         if action < 0 or action >= len(actions):
             action = 0
         if actions:
@@ -161,9 +161,9 @@ class KeezAECEnv(AECEnv):
 
         for key in self._rewards:
             self._rewards[key] = 0.0
-        team_home = self._combined_team_home(self.team_seats)
+        team_score = self._team_pawn_difference(self.team_seats)
         for seat_value in self.team_seats:
-            self._rewards[f"player_{seat_value}"] = float(team_home - previous_team_home)
+            self._rewards[f"player_{seat_value}"] = float(team_score - previous_team_score)
         self._sync_to_current_seat()
 
         terminated = self.state.status == "finished"
@@ -206,4 +206,15 @@ class KeezAECEnv(AECEnv):
             sum(position >= track for position in player.pawns)
             for seat in seats
             for player in [engine._player_at_seat(self.state, seat)]
+        )
+
+    def _team_pawn_difference(self, seats: tuple[int, int]) -> int:
+        if self.state is None:
+            return 0
+        opponent_seats = tuple(
+            seat for seat in range(len(self.state.players)) if seat not in seats
+        )
+        return (
+            self._combined_team_home(seats)
+            - self._combined_team_home(opponent_seats)
         )
