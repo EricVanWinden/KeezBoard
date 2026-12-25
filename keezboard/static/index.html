@@ -1,52 +1,60 @@
 <!doctype html>
-<html lang="en">
+<html lang="nl">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Digital Keez</title>
+    <link rel="icon" href="/static/pawn.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/static/style.css">
   </head>
   <body>
     <header class="topbar">
       <div>
-        <p class="eyebrow">Private home game</p>
+        <p class="eyebrow" data-i18n="private_home_game">Privégame thuis</p>
         <h1>Digital Keez</h1>
       </div>
-      <div id="connection" class="connection" aria-live="polite">Not connected</div>
+      <div class="topbar-actions">
+        <label for="language-select" class="muted" data-i18n="language">Language</label>
+        <select id="language-select" aria-label="Language">
+          <option value="nl" aria-label="Nederlands">🇳🇱</option>
+          <option value="en" aria-label="English">🇬🇧</option>
+        </select>
+        <div id="connection" class="connection" aria-live="polite" data-i18n="not_connected">Niet verbonden</div>
+      </div>
     </header>
 
     <main>
       <section id="landing" class="panel">
-        <h2>Start or join a room</h2>
+        <h2 data-i18n="start_join_room">Start of sluit aan bij een kamer</h2>
         <div class="forms">
           <form id="create-form">
-            <h3>Create a room</h3>
+            <h3 data-i18n="create_room">Maak een kamer</h3>
             <label>
-              Your display name
+              <span data-i18n="display_name">Weergavenaam</span>
               <input name="display_name" maxlength="24" required autocomplete="nickname">
             </label>
-            <button type="submit">Create room and take a seat</button>
+            <button type="submit" data-i18n="create_room_button">Maak kamer en neem plaats</button>
           </form>
           <form id="join-form">
-            <h3>Join a room</h3>
+            <h3 data-i18n="join_room">Doe mee</h3>
             <label>
-              Room code
+              <span data-i18n="room_code">Kamercode</span>
               <input name="code" maxlength="6" required autocomplete="off">
             </label>
             <label>
-              Your display name
+              <span data-i18n="display_name">Weergavenaam</span>
               <input name="display_name" maxlength="24" required autocomplete="nickname">
             </label>
-            <button type="submit">Join room</button>
+            <button type="submit" data-i18n="join_room_button">Deelnemen</button>
           </form>
         </div>
-        <p class="hint">Use a PC or tablet connected to the host's home network.</p>
+        <p class="hint" data-i18n="network_hint">Gebruik een pc of tablet in het thuisnetwerk van de host.</p>
       </section>
 
       <section id="room" hidden>
         <div class="room-heading panel">
           <div>
-            <p class="eyebrow">Room</p>
+            <p class="eyebrow" data-i18n="room">Kamer</p>
             <h2 id="room-code"></h2>
           </div>
           <a id="invite" class="invite" target="_blank" rel="noreferrer"></a>
@@ -55,13 +63,13 @@
         <section id="lobby" class="panel" hidden>
           <div class="section-heading">
             <div>
-              <h2>Lobby</h2>
+              <h2 data-i18n="lobby">Lobby</h2>
               <p id="layout-description" class="muted"></p>
             </div>
             <div>
-              <button id="invite-ai-button" class="secondary-button" type="button">Invite AI</button>
-              <button id="stop-room-button" class="secondary-button" type="button">Stop room</button>
-              <button id="start-button" type="button">Start game</button>
+              <button id="invite-ai-button" class="secondary-button" type="button" data-i18n="invite_ai">AI uitnodigen</button>
+              <button id="stop-room-button" class="secondary-button" type="button" data-i18n="stop_room">Kamer stoppen</button>
+              <button id="start-button" type="button" data-i18n="start_game">Spel starten</button>
             </div>
           </div>
           <ol id="seat-list" class="seat-list"></ol>
@@ -74,20 +82,20 @@
             <div id="deal-status" class="muted"></div>
           </div>
           <div class="board-layout">
-            <section class="board-wrap panel" aria-label="Keez game board">
+            <section class="board-wrap panel" aria-label="Keez game board" data-i18n-aria-label="game_board">
               <svg id="board" viewBox="0 0 800 800" role="img" aria-label="Game board"></svg>
               <div id="player-legend" class="player-legend"></div>
             </section>
             <aside class="play-panel panel">
-              <h2>Your hand</h2>
+              <h2 data-i18n="your_hand">Jouw hand</h2>
               <div id="hand" class="hand"></div>
               <div id="action-list" class="action-list" aria-live="polite"></div>
-              <h3>Recent updates</h3>
+              <h3 data-i18n="recent_updates">Recente meldingen</h3>
               <ol id="notices" class="notices"></ol>
             </aside>
           </div>
-          <button id="stop-game-button" class="secondary-button" type="button">Stop room</button>
-          <button id="new-room-button" class="secondary-button" type="button" hidden>Create a new room</button>
+          <button id="stop-game-button" class="secondary-button" type="button" data-i18n="stop_room">Kamer stoppen</button>
+          <button id="new-room-button" class="secondary-button" type="button" hidden data-i18n="create_new_room">Maak een nieuwe kamer</button>
         </section>
       </section>
       <p id="error" class="error" role="alert" hidden></p>

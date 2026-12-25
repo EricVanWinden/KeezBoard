@@ -73,6 +73,22 @@ p {
   font-size: 1.45rem;
 }
 
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.topbar-actions select {
+  border: 1px solid #c9d8d1;
+  border-radius: 0.4rem;
+  padding: 0.35rem 0.45rem;
+  background: #fff;
+  color: #18372f;
+  width: 3.25rem;
+  text-align: center;
+}
+
 .eyebrow {
   margin-bottom: 0.2rem;
   color: #d5e7de;
