@@ -22,11 +22,23 @@ RANKS = ("A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K")
 class KeezAECEnv(AECEnv):
     metadata = {"render_modes": ["ansi"], "name": "keez_v1"}
 
-    def __init__(self, seed: int | None = None, team_seats: tuple[int, int] = (0, 2)):
+    def __init__(
+        self,
+        seed: int | None = None,
+        team_seats: tuple[int, ...] = (0, 2),
+        player_count: int = 4,
+        model_family: str = "even",
+    ):
         super().__init__()
         self.initial_seed = seed
         self.team_seats = team_seats
-        self.possible_agents = [f"player_{seat}" for seat in range(4)]
+        if not 3 <= player_count <= 8:
+            raise ValueError("player_count must be between 3 and 8.")
+        if model_family not in ("even", "odd"):
+            raise ValueError("model_family must be 'even' or 'odd'.")
+        self.player_count = player_count
+        self.model_family = model_family
+        self.possible_agents = [f"player_{seat}" for seat in range(player_count)]
         self.agents = list(self.possible_agents)
         self.state: engine.GameState | None = None
         self._cumulative_rewards = {agent: 0.0 for agent in self.agents}
@@ -43,8 +55,8 @@ class KeezAECEnv(AECEnv):
             import gymnasium as gym
             return gym.spaces.Box(
                 low=-1,
-                high=68,
-                shape=(16 + 52 + 4,),
+                high=256,
+                shape=(32 + 52 + 5,),
                 dtype=np.float32,
             )
         except ImportError:
@@ -62,7 +74,7 @@ class KeezAECEnv(AECEnv):
         if seed is not None:
             self.initial_seed = seed
         state = engine.new_room("Player 1")
-        for number in range(2, 5):
+        for number in range(2, self.player_count + 1):
             engine.add_player(state, f"Player {number}")
         engine.start_game(state, seed=self.initial_seed)
         self.state = state
@@ -79,13 +91,16 @@ class KeezAECEnv(AECEnv):
 
     def observe(self, agent: str):
         if self.state is None:
-            return np.zeros(72, dtype=np.float32)
+            return np.zeros(89, dtype=np.float32)
         seat = int(agent.rsplit("_", 1)[1])
         player = engine._player_at_seat(self.state, seat)
-        pawns = np.asarray(
-            [pawn for state_player in self.state.players for pawn in state_player.pawns],
-            dtype=np.float32,
-        )
+        pawns = [
+            pawn
+            for state_player in self.state.players
+            for pawn in state_player.pawns
+        ]
+        pawns.extend([-1.0] * (32 - len(pawns)))
+        pawns_array = np.asarray(pawns, dtype=np.float32)
         hand = np.zeros(52, dtype=np.float32)
         for card in player.hand:
             rank_index = RANKS.index(card["rank"])
@@ -96,10 +111,11 @@ class KeezAECEnv(AECEnv):
                 float(self.state.deal_in_cycle),
                 float(self.state.hand_size),
                 float(self.state.current_seat),
+                float(len(self.state.players)),
             ],
             dtype=np.float32,
         )
-        return np.concatenate((pawns, hand, deal)).astype(np.float32)
+        return np.concatenate((pawns_array, hand, deal)).astype(np.float32)
 
     def observation_for_agent(self, agent: str):
         return self.observe(agent)

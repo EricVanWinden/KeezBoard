@@ -19,6 +19,32 @@ from keezboard.training.gym_env import KeezGymEnv
 
 
 class TrainingTests(unittest.TestCase):
+    def test_cli_requires_even_or_odd_model(self) -> None:
+        parser = build_parser()
+        with self.assertRaises(SystemExit):
+            parser.parse_args([])
+        even_args = parser.parse_args(["--model", "even"])
+        odd_args = parser.parse_args(["--model", "odd"])
+        self.assertEqual(even_args.model, "even")
+        self.assertEqual(odd_args.model, "odd")
+        with self.assertRaises(SystemExit):
+            parser.parse_args(["--model", "invalid"])
+
+    def test_parameterized_environment_supports_all_player_counts(self) -> None:
+        for player_count in (3, 4, 5, 6, 7, 8):
+            family = "even" if player_count in (4, 6, 8) else "odd"
+            env = KeezAECEnv(
+                seed=1000,
+                player_count=player_count,
+                model_family=family,
+            )
+            observation, _ = env.reset(seed=1000)
+            self.assertEqual(len(env.possible_agents), player_count)
+            self.assertEqual(observation.shape, (89,))
+            self.assertEqual(len(env.state.players), player_count)
+            self.assertEqual(env.state.hand_size, 5)
+            env.close()
+
     def test_seeded_start_uses_the_5_4_4_deal_cycle(self) -> None:
         state = engine.new_room("Player 1")
         for number in range(2, 5):
@@ -45,7 +71,7 @@ class TrainingTests(unittest.TestCase):
         env = KeezAECEnv(seed=1000)
         observation, info = env.reset(seed=1000)
 
-        self.assertEqual(observation.shape, (72,))
+        self.assertEqual(observation.shape, (89,))
         self.assertIn(env.agent_selection, env.possible_agents)
         self.assertEqual(sum(env.action_mask()), len(engine.legal_actions(
             env.state,
@@ -144,6 +170,30 @@ class TrainingTests(unittest.TestCase):
             self.assertLessEqual(score, 12)
         self.assertIn(result["status"], ("passed", "experimental/failed"))
 
+    def test_benchmark_supports_even_and_odd_player_families(self) -> None:
+        seeds = list(range(1000, 1020))
+        for player_count in (4, 6, 8):
+            result = paired_benchmark(
+                seeds,
+                policy=lambda state, actions: actions[0],
+                player_count=player_count,
+                model_family="even",
+            )
+            self.assertEqual(result["player_count"], player_count)
+            self.assertEqual(result["seed_coverage"], 20)
+            self.assertEqual(result["coverage_pass"], True)
+        for player_count in (3, 5, 7):
+            result = paired_benchmark(
+                seeds,
+                policy=lambda state, actions: actions[0],
+                player_count=player_count,
+                model_family="odd",
+            )
+            self.assertEqual(result["player_count"], player_count)
+            self.assertEqual(result["score"], "individual_pawns_in_home")
+            self.assertIn("baseline_win_rate", result)
+            self.assertIn("policy_win_rate", result)
+
     def test_benchmark_score_adds_win_bonus_and_opponent_win_penalty(self) -> None:
         state = engine.new_room("Player 1")
         for number in range(2, 5):
@@ -235,6 +285,7 @@ class TrainingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
             args = build_parser().parse_args([
+                "--model", "even",
                 "--timesteps", "1",
                 "--output-path", str(output),
                 "--seed-list", "1000", "1001",
@@ -261,7 +312,7 @@ class TrainingTests(unittest.TestCase):
             self.assertIn(report["status"], ("passed", "experimental/failed"))
 
     def test_cli_prints_summary_without_game_messages(self) -> None:
-        args = build_parser().parse_args([])
+        args = build_parser().parse_args(["--model", "even"])
         report = {
             "run_id": "test-run",
             "events_path": "benchmark-events.json",
@@ -286,6 +337,7 @@ class TrainingTests(unittest.TestCase):
     def test_cli_can_train_with_recorded_trial_16_settings_without_optuna(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             args = build_parser().parse_args([
+                "--model", "even",
                 "--trial-16",
                 "--timesteps", "1",
                 "--output-path", directory,
@@ -346,6 +398,7 @@ class TrainingTests(unittest.TestCase):
             self.assertFalse(report["optimization"]["enabled"])
 
             conflicting_args = build_parser().parse_args([
+                "--model", "even",
                 "--trial-16",
                 "--optuna-trials", "1",
             ])
@@ -355,6 +408,7 @@ class TrainingTests(unittest.TestCase):
     def test_optuna_trials_train_selected_parameters_and_record_search(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             args = build_parser().parse_args([
+                "--model", "even",
                 "--timesteps", "20",
                 "--output-path", directory,
                 "--seed-list", "1000", "1001",

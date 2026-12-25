@@ -41,7 +41,13 @@ GUIDELINE_WEIGHT_RANGES = {
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Train and benchmark the Keez cooperative policy")
+    parser = argparse.ArgumentParser(description="Train and benchmark a Keez policy")
+    parser.add_argument(
+        "--model",
+        choices=("even", "odd"),
+        required=True,
+        help="Policy family: even controls 4/6/8 paired teams; odd controls 3/5/7 individual players.",
+    )
     parser.add_argument("--timesteps", type=int, default=1000)
     parser.add_argument("--output-path", type=Path, default=Path("model-assets"))
     parser.add_argument("--seed-list", nargs="+", type=int, default=DEFAULT_SEEDS)
@@ -80,12 +86,19 @@ def train_policy(
     timesteps: int,
     hyperparameters: dict[str, int | float] | None = None,
     guideline_weights: dict[str, float] | None = None,
+    model_family: str = "even",
 ) -> Path:
     from sb3_contrib import MaskablePPO
     from keezboard.training.gym_env import KeezGymEnv
 
     policy_path = output_dir / "policy.zip"
-    env = KeezGymEnv(seed=1000, guideline_weights=guideline_weights)
+    count_schedule = (4, 6, 8) if model_family == "even" else (3, 5, 7)
+    env = KeezGymEnv(
+        seed=1000,
+        guideline_weights=guideline_weights,
+        model_family=model_family,
+        count_schedule=count_schedule,
+    )
     try:
         model = MaskablePPO(
             "MlpPolicy",
@@ -101,7 +114,7 @@ def train_policy(
     return policy_path
 
 
-def load_policy(policy_path: Path):
+def load_policy(policy_path: Path, model_family: str = "even"):
     import numpy as np
     from sb3_contrib import MaskablePPO
 
@@ -115,6 +128,7 @@ def load_policy(policy_path: Path):
             for state_player in state.players
             for position in state_player.pawns
         ]
+        pawns.extend([-1.0] * (32 - len(pawns)))
         hand = [0.0] * 52
         for card in player.hand:
             hand[ranks.index(card["rank"])] += 1
@@ -123,6 +137,7 @@ def load_policy(policy_path: Path):
             float(state.deal_in_cycle),
             float(state.hand_size),
             float(state.current_seat),
+            float(len(state.players)),
         ]
         if len(actions) > 256:
             raise ValueError(f"The game produced {len(actions)} legal actions; maximum is 256.")
@@ -186,16 +201,23 @@ def optimize_hyperparameters(args: argparse.Namespace) -> dict[str, Any]:
         hyperparameters = _suggest_hyperparameters(trial)
         guideline_weights = _suggest_guideline_weights(trial)
         with tempfile.TemporaryDirectory(prefix="keez-optuna-") as trial_dir:
-            policy_path = train_policy(
-                Path(trial_dir),
-                tuning_timesteps,
-                hyperparameters=hyperparameters,
-                guideline_weights=guideline_weights,
-            )
+            model_family = getattr(args, "model", "even")
+            train_kwargs = {
+                "hyperparameters": hyperparameters,
+                "guideline_weights": guideline_weights,
+            }
+            if model_family == "odd":
+                train_kwargs["model_family"] = "odd"
+            policy_path = train_policy(Path(trial_dir), tuning_timesteps, **train_kwargs)
+            load_kwargs = {}
+            if model_family == "odd":
+                load_kwargs["model_family"] = "odd"
             result = paired_benchmark(
                 args.tuning_seeds,
-                load_policy(policy_path),
+                load_policy(policy_path, **load_kwargs),
                 alpha=args.alpha,
+                player_count=4 if model_family == "even" else 3,
+                model_family=model_family,
             )
         trial.set_user_attr("mean_difference", result["mean_difference"])
         return float(result["mean_difference"])
@@ -236,6 +258,9 @@ def optimize_hyperparameters(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def run(args: argparse.Namespace) -> dict[str, Any]:
+    model_family = getattr(args, "model", "even")
+    if model_family not in ("even", "odd"):
+        raise ValueError("--model must be 'even' or 'odd'.")
     if args.optuna_trials < 0:
         raise ValueError("--optuna-trials must be zero or greater.")
     if args.trial_16 and args.optuna_trials:
@@ -245,7 +270,13 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
 
     run_id = args.run_id or uuid.uuid4().hex
     output_dir = args.output_path / run_id
-    output_dir.mkdir(parents=True, exist_ok=True)
+    output_dir.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        output_dir.mkdir(parents=False, exist_ok=False)
+    except FileExistsError as exc:
+        raise FileExistsError(
+            f"Run directory already exists; refusing to overwrite it: {output_dir}"
+        ) from exc
 
     if args.trial_16:
         optimization = {
@@ -269,29 +300,47 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         }
     hyperparameters = optimization["best_params"]
     guideline_weights = optimization["best_guideline_weights"]
-    policy_path = train_policy(
-        output_dir,
-        args.timesteps,
-        hyperparameters=hyperparameters,
-        guideline_weights=guideline_weights,
-    )
-    policy = load_policy(policy_path)
+    train_kwargs = {
+        "hyperparameters": hyperparameters,
+        "guideline_weights": guideline_weights,
+    }
+    if model_family == "odd":
+        train_kwargs["model_family"] = "odd"
+    policy_path = train_policy(output_dir, args.timesteps, **train_kwargs)
+    load_kwargs = {}
+    if model_family == "odd":
+        load_kwargs["model_family"] = "odd"
+    policy = load_policy(policy_path, **load_kwargs)
 
     seeds = list(dict.fromkeys(args.seed_list))[: args.evaluation_rounds]
-    benchmark = paired_benchmark(seeds, policy, alpha=args.alpha)
-    benchmark.update(
-        {
-            "run_id": run_id,
-            "timesteps": args.timesteps,
-            "output_path": str(output_dir),
-            "policy_artifact": str(policy_path),
-            "hyperparameters": hyperparameters,
-            "guideline_weights": guideline_weights,
-            "optimization": optimization,
-            "passed": benchmark["pass"],
-            "experimental": benchmark["experimental"],
-        }
-    )
+    supported_counts = (4, 6, 8) if model_family == "even" else (3, 5, 7)
+    configurations = [
+        paired_benchmark(
+            seeds,
+            policy,
+            alpha=args.alpha,
+            player_count=player_count,
+            model_family=model_family,
+        )
+        for player_count in supported_counts
+    ]
+    overall_passed = all(result["pass"] for result in configurations)
+    benchmark = dict(configurations[0])
+    benchmark.update({
+        "model_family": model_family,
+        "run_id": run_id,
+        "timesteps": args.timesteps,
+        "output_path": str(output_dir),
+        "policy_artifact": str(policy_path),
+        "hyperparameters": hyperparameters,
+        "guideline_weights": guideline_weights,
+        "optimization": optimization,
+        "configurations": configurations,
+        "supported_player_counts": list(supported_counts),
+        "passed": overall_passed,
+        "experimental": not overall_passed,
+        "status": "passed" if overall_passed else "experimental/failed",
+    })
     events_path = output_dir / "benchmark-events.json"
     events_path.write_text(json.dumps(benchmark["events"], indent=2), encoding="utf-8")
     benchmark["events_path"] = str(events_path)
@@ -305,8 +354,10 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
 def main() -> None:
     args = build_parser().parse_args()
     report = run(args)
-    # report.pop("events")
-    # print(json.dumps(report, indent=2))
+    run_id = report["run_id"]
+    status = report.get("status", "experimental/failed")
+    events_path = report["events_path"]
+    print(f"Run {run_id} {status}: events={events_path}")
 
 
 if __name__ == "__main__":

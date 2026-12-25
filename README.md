@@ -34,7 +34,7 @@ stalls and the host can create a new room.
 The PBI 003 training package is separate from runtime gameplay code:
 
 ```powershell
-python -m keezboard.training.cli --timesteps 1000 --output-path model-assets
+python -m keezboard.training.cli --model even --timesteps 1000 --output-path model-assets
 ```
 
 Training writes `policy.zip`, `benchmark-report.json`, and

@@ -1,6 +1,6 @@
 # PBI 003: Train even- and odd-player Keez RL models with PettingZoo
 
-Status: Draft
+Status: Implemented 2026-12-25. Historical, may be outdated; ADRs and code are authoritative.
 
 - Work item: PBI 003, `Train even- and odd-player Keez RL models with PettingZoo` (ID unavailable; no Azure DevOps work item used)
 - Requirements source: [DigitalKeezRequirements_003.md](DigitalKeezRequirements_003.md), developer-confirmed 2026-12-25
@@ -119,3 +119,4 @@ The existing report format is not backward-compatible with 4-player-only assumpt
 ## Amendments
 
 - 2026-12-25: Replaced the 2026-12-23 4-player-only implementation assumptions with the approved even/odd family design and 9 updated acceptance criteria.
+- 2026-12-25: Implemented the even/odd family CLI, 3-8 player environments, per-count benchmark/report contracts, exclusive run directories, and count-agnostic fixed observations.
