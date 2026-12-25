@@ -240,6 +240,7 @@ class GameEngineTests(unittest.TestCase):
         play_action(state, mover, capture)
         self.assertEqual(mover.pawns[0], 8)
         self.assertEqual(opponent.pawns[0], -1)
+        self.assertIn("discarding Player 3's pawn 1", state.notices[-1])
 
         state = build_state(3)
         mover = state.players[2]
@@ -256,6 +257,31 @@ class GameEngineTests(unittest.TestCase):
                 and action["moves"][0]["pawn"] == 0
                 for action in actions
             )
+        )
+
+    def test_split_seven_notice_identifies_captured_pawn(self) -> None:
+        state = build_state(4)
+        mover, opponent = state.players[:2]
+        mover.pawns[0] = 5
+        mover.pawns[1] = 10
+        opponent.pawns[0] = 56
+        mover.hand = [make_card("seven", "7")]
+
+        split = next(
+            action
+            for action in legal_actions(state, mover)
+            if action["type"] == "split"
+            and action["moves"]
+            == [
+                {"player_id": mover.id, "pawn": 0, "steps": 3},
+                {"player_id": mover.id, "pawn": 1, "steps": 4},
+            ]
+        )
+        play_action(state, mover, split)
+
+        self.assertEqual(opponent.pawns[0], -1)
+        self.assertTrue(
+            any("discarding Player 2's pawn 1" in notice for notice in state.notices)
         )
 
     def test_home_lane_blocks_overshoot_and_occupied_home_cells(self) -> None:
@@ -306,6 +332,26 @@ class GameEngineTests(unittest.TestCase):
         partner.pawns = [64, 65, 66, 67]
         self.assertFalse(
             any(action["type"] == "split" for action in legal_actions(state, player))
+        )
+
+    def test_split_seven_can_move_a_partner_home_lane_pawn_with_one_pawn_on_track(self) -> None:
+        state = build_state(4)
+        player = state.players[0]
+        partner = state.players[2]
+        player.pawns = [64, 65, 66, 67]
+        partner.pawns = [12, 66, 64, 67]
+        player.hand = [make_card("seven", "7")]
+
+        self.assertIn(
+            {
+                "card_id": "seven",
+                "type": "split",
+                "moves": [
+                    {"player_id": partner.id, "pawn": 2, "steps": 1},
+                    {"player_id": partner.id, "pawn": 0, "steps": 6},
+                ],
+            },
+            legal_actions(state, player),
         )
 
     def test_split_seven_cannot_finish_the_team(self) -> None:

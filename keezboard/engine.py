@@ -202,10 +202,16 @@ def play_action(
     if requested_action not in options:
         raise GameError("That move is not legal.")
 
-    _apply_action(state, requested_action)
+    captured_pawns = _apply_action(state, requested_action)
     player.hand.remove(card)
     state.discard_pile.append(card)
-    description = _describe_action(state, player, card, requested_action)
+    description = _describe_action(
+        state,
+        player,
+        card,
+        requested_action,
+        captured_pawns,
+    )
     _add_notice(state, description)
 
     winner = _find_winner(state)
@@ -486,7 +492,7 @@ def _legal_actions_for_card(
                             "moves": [{"player_id": owner.id, "pawn": pawn_index, "steps": 7}],
                         }
                     )
-        if _is_paired(state) and _team_pawns_out(state, player) > 1:
+        if _is_paired(state):
             for first_owner in controlled:
                 for first_pawn in range(4):
                     for first_steps in range(1, 7):
@@ -599,7 +605,8 @@ def _can_move(state: GameState, player: Player, pawn_index: int, steps: int) -> 
     return True
 
 
-def _apply_action(state: GameState, action: dict[str, Any]) -> None:
+def _apply_action(state: GameState, action: dict[str, Any]) -> list[tuple[str, int]]:
+    captured_pawns: list[tuple[str, int]] = []
     for move in action["moves"]:
         owner = _player_by_id(state, move["player_id"])
         if action["type"] == "setup":
@@ -608,10 +615,19 @@ def _apply_action(state: GameState, action: dict[str, Any]) -> None:
             target = _player_by_id(state, move["target_player_id"])
             _apply_swap(state, owner, move["pawn"], target, move["target_pawn"])
         else:
-            _apply_move(state, owner, move["pawn"], move["steps"])
+            captured_pawns.extend(
+                _apply_move(state, owner, move["pawn"], move["steps"])
+            )
+    return captured_pawns
 
 
-def _apply_move(state: GameState, player: Player, pawn_index: int, steps: int) -> None:
+def _apply_move(
+    state: GameState,
+    player: Player,
+    pawn_index: int,
+    steps: int,
+) -> list[tuple[str, int]]:
+    captured_pawns: list[tuple[str, int]] = []
     track_length = _track_length(state)
     position = player.pawns[pawn_index]
     target = (position + steps) % track_length if steps < 0 else position + steps
@@ -623,8 +639,10 @@ def _apply_move(state: GameState, player: Player, pawn_index: int, steps: int) -
                     other.id != player.id or index != pawn_index
                 ) and 0 <= other_position < track_length:
                     if _global_position(other, other_position, state) == global_target:
+                        captured_pawns.append((other.id, index))
                         other.pawns[index] = -1
     player.pawns[pawn_index] = target
+    return captured_pawns
 
 
 def _apply_swap(
@@ -745,6 +763,7 @@ def _describe_action(
     player: Player,
     card: dict[str, str],
     action: dict[str, Any],
+    captured_pawns: list[tuple[str, int]],
 ) -> str:
     if action["type"] == "setup":
         move = action["moves"][0]
@@ -755,10 +774,21 @@ def _describe_action(
         target = _player_by_id(state, move["target_player_id"])
         return f"{player.name} swapped a pawn with {target.name} using a Jack."
     if action["type"] == "split":
-        return f"{player.name} split a Seven across two pawns."
-    move = action["moves"][0]
-    owner = _player_by_id(state, move["player_id"])
-    return f"{player.name} played {card['rank']} and moved {owner.name}'s pawn {move['pawn'] + 1}."
+        description = f"{player.name} split a Seven across two pawns"
+    else:
+        move = action["moves"][0]
+        owner = _player_by_id(state, move["player_id"])
+        description = (
+            f"{player.name} played {card['rank']} and moved "
+            f"{owner.name}'s pawn {move['pawn'] + 1}"
+        )
+    if captured_pawns:
+        discarded = " and ".join(
+            f"{_player_by_id(state, player_id).name}'s pawn {pawn + 1}"
+            for player_id, pawn in captured_pawns
+        )
+        return f"{description}, discarding {discarded}."
+    return f"{description}."
 
 
 def _add_notice(state: GameState, message: str) -> None:
