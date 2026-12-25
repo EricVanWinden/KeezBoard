@@ -33,6 +33,41 @@ def make_card(card_id: str, rank: str) -> dict[str, str]:
 
 
 class GameEngineTests(unittest.TestCase):
+    def test_add_and_remove_ai_players_preserves_human_seat_order(self) -> None:
+        state = new_room("Eric")
+        human = add_player(state, "Jamie")
+        first_ai = engine.add_ai_player(state)
+        second_ai = engine.add_ai_player(state)
+
+        self.assertEqual([first_ai.name, second_ai.name], ["AI 1", "AI 2"])
+        self.assertTrue(first_ai.is_ai)
+        self.assertFalse(human.is_ai)
+
+        engine.remove_ai_player(state, first_ai.id)
+        self.assertEqual(
+            [(player.name, player.seat) for player in state.players],
+            [("Eric", 0), ("Jamie", 1), ("AI 2", 2)],
+        )
+
+    def test_ai_seats_are_lobby_only_and_hands_remain_private(self) -> None:
+        state = new_room("Eric")
+        ai = engine.add_ai_player(state)
+        add_player(state, "Jamie")
+        ai.hand = [make_card("ai-private", "A")]
+
+        state.status = "playing"
+        with self.assertRaisesRegex(GameError, "started"):
+            engine.add_ai_player(state)
+        with self.assertRaisesRegex(GameError, "started"):
+            engine.remove_ai_player(state, ai.id)
+
+        human = next(player for player in state.players if not player.is_ai)
+        view = engine.public_state(state, human, set(), False)
+        ai_row = next(player for player in view["players"] if player["id"] == ai.id)
+        self.assertTrue(ai_row["is_ai"])
+        self.assertNotIn("hand", ai_row)
+        self.assertNotIn("ai-private", str(view))
+
     def test_display_names_are_unique_and_can_reconnect_by_name(self) -> None:
         state = new_room("Eric")
         with self.assertRaisesRegex(GameError, "already in use"):

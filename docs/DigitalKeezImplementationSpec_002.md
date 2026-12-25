@@ -1,6 +1,6 @@
 # PBI 002: Add AI player
 
-Status: Draft
+Status: Implemented 2026-12-25. Historical, may be outdated; ADRs and code are authoritative.
 
 - Work item: Hobby project; no Azure Boards item or URL.
 - Requirements source: [DigitalKeezRequirements_002.md](DigitalKeezRequirements_002.md), developer-confirmed current and authoritative 2026-12-25. No Boards item is used.
@@ -89,4 +89,4 @@ None. The parity-selected policies and runtime inference contract are local feat
 
 ## Amendments
 
-None until implementation.
+- 2026-12-25: Approved by the PO and implemented. Added persisted `is_ai` seats, host lobby add/remove endpoints and controls, parity archive startup validation, serial AI turn inference, and restart restoration support.

@@ -24,6 +24,7 @@ class Player:
     name: str
     seat: int
     token: str
+    is_ai: bool = False
     pawns: list[int] = field(default_factory=lambda: [-1, -1, -1, -1])
     hand: list[dict[str, str]] = field(default_factory=list)
 
@@ -88,6 +89,41 @@ def add_player(state: GameState, display_name: str) -> Player:
     )
     state.players.append(player)
     return player
+
+
+def add_ai_player(state: GameState) -> Player:
+    if state.status != "lobby":
+        raise GameError("AI players cannot be invited after the game has started.")
+    if len(state.players) >= 8:
+        raise GameError("This room already has eight players.")
+    used_ordinals = {
+        int(player.name[3:])
+        for player in state.players
+        if player.is_ai and player.name.startswith("AI ") and player.name[3:].isdigit()
+    }
+    ordinal = 1
+    while ordinal in used_ordinals:
+        ordinal += 1
+    player = Player(
+        id=secrets.token_urlsafe(9),
+        name=f"AI {ordinal}",
+        seat=len(state.players),
+        token=secrets.token_urlsafe(32),
+        is_ai=True,
+    )
+    state.players.append(player)
+    return player
+
+
+def remove_ai_player(state: GameState, player_id: str) -> None:
+    if state.status != "lobby":
+        raise GameError("AI players cannot be removed after the game has started.")
+    player = next((item for item in state.players if item.id == player_id), None)
+    if player is None or not player.is_ai:
+        raise GameError("That AI player was not found.")
+    state.players.remove(player)
+    for seat, remaining in enumerate(sorted(state.players, key=lambda item: item.seat)):
+        remaining.seat = seat
 
 
 def reorder_seats(state: GameState, player_ids: list[str]) -> None:
@@ -199,6 +235,7 @@ def public_state(
             "seat": player.seat,
             "pawns": list(player.pawns),
             "hand_count": len(player.hand),
+            "is_ai": player.is_ai,
             "online": player.id in connected_player_ids,
             "is_you": player.id == viewer.id,
             "partner_id": _partner(state, player).id if _is_paired(state) else None,
@@ -230,6 +267,7 @@ def public_state(
         "waiting_for_reconnect": bool(
             current
             and state.status == "playing"
+            and not current.is_ai
             and current.id not in connected_player_ids
         ),
         "winner_player_ids": list(state.winner_player_ids),
