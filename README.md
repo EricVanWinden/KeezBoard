@@ -37,8 +37,10 @@ The PBI 003 training package is separate from runtime gameplay code:
 python -m keezboard.training.cli --timesteps 1000 --output-path model-assets
 ```
 
-Training writes `policy.zip` and `benchmark-report.json` under
-`model-assets/<run-id>/`. Use `--seed-list` to provide evaluation seeds,
+Training writes `policy.zip`, `benchmark-report.json`, and
+`benchmark-events.json` under `model-assets/<run-id>/`; the CLI prints the
+summary while keeping game messages in the events file. Use `--seed-list` to
+provide evaluation seeds,
 `--evaluation-rounds` to limit 20-seed coverage, `--alpha` for the benchmark
 threshold, and `--run-id` for a stable directory name. To tune PPO and policy
 guideline reward weights, add `--optuna-trials 20` or more; each trial trains

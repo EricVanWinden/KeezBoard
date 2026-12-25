@@ -292,15 +292,21 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             "experimental": benchmark["experimental"],
         }
     )
+    events_path = output_dir / "benchmark-events.json"
+    events_path.write_text(json.dumps(benchmark["events"], indent=2), encoding="utf-8")
+    benchmark["events_path"] = str(events_path)
     report_path = output_dir / "benchmark-report.json"
-    report_path.write_text(json.dumps(benchmark, indent=2), encoding="utf-8")
+    report = dict(benchmark)
+    report.pop("events")
+    report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
     return benchmark
 
 
 def main() -> None:
     args = build_parser().parse_args()
     report = run(args)
-    print(json.dumps(report, indent=2))
+    # report.pop("events")
+    # print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":

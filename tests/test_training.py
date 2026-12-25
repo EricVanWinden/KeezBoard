@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 import tempfile
 import unittest
@@ -9,7 +10,7 @@ from unittest.mock import patch
 from keezboard import engine
 from keezboard.training.aec_env import KeezAECEnv
 from keezboard.training.benchmark import benchmark_score, paired_benchmark, run_round
-from keezboard.training.cli import build_parser, run
+from keezboard.training.cli import build_parser, main, run
 from keezboard.training.guidelines import (
     DEFAULT_GUIDELINE_WEIGHTS,
     shaping_reward,
@@ -242,16 +243,45 @@ class TrainingTests(unittest.TestCase):
             ])
             result = run(args)
             run_dir = output / "test-run"
+            events_path = run_dir / "benchmark-events.json"
 
             self.assertTrue((run_dir / "policy.zip").is_file())
             self.assertTrue((run_dir / "benchmark-report.json").is_file())
+            self.assertTrue(events_path.is_file())
             self.assertEqual(result["run_id"], "test-run")
             report = json.loads((run_dir / "benchmark-report.json").read_text(encoding="utf-8"))
             self.assertEqual(report["seed_list"], [1000, 1001])
+            self.assertEqual(report["events_path"], str(events_path))
+            self.assertNotIn("events", report)
+            events = json.loads(events_path.read_text(encoding="utf-8"))
+            self.assertTrue(events["policy_by_orientation"]["0-2"][0]["notices"])
             self.assertIn("baseline_scores", report)
             self.assertIn("policy_scores", report)
             self.assertIn("p_value", report)
             self.assertIn(report["status"], ("passed", "experimental/failed"))
+
+    def test_cli_prints_summary_without_game_messages(self) -> None:
+        args = build_parser().parse_args([])
+        report = {
+            "run_id": "test-run",
+            "events_path": "benchmark-events.json",
+            "events": {
+                "policy_by_orientation": {
+                    "0-2": [{"notices": ["Example player move."]}],
+                },
+            },
+        }
+        with (
+            patch("keezboard.training.cli.build_parser") as parser,
+            patch("keezboard.training.cli.run", return_value=report),
+            patch("sys.stdout", new_callable=io.StringIO) as stdout,
+        ):
+            parser.return_value.parse_args.return_value = args
+            main()
+
+        self.assertIn("test-run", stdout.getvalue())
+        self.assertIn("benchmark-events.json", stdout.getvalue())
+        self.assertNotIn("Example player move.", stdout.getvalue())
 
     def test_cli_can_train_with_recorded_trial_16_settings_without_optuna(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -267,6 +297,10 @@ class TrainingTests(unittest.TestCase):
                 "pass": False,
                 "experimental": True,
                 "status": "experimental/failed",
+                "events": {
+                    "baseline_by_orientation": {},
+                    "policy_by_orientation": {},
+                },
             }
             expected_hyperparameters = {
                 "learning_rate": 0.0000189820,
@@ -335,6 +369,10 @@ class TrainingTests(unittest.TestCase):
                 "experimental": True,
                 "status": "experimental/failed",
                 "mean_difference": 0.25,
+                "events": {
+                    "baseline_by_orientation": {},
+                    "policy_by_orientation": {},
+                },
             }
 
             def fake_train(
