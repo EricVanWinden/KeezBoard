@@ -17,7 +17,7 @@ through the host PC's private-network firewall. The host's game state is saved
 to `keezboard.sqlite3` in the server's working directory and restored after a
 restart.
 
-In the lobby, the host can invite AI seats as `AI 1`, `AI 2`, and so on, or
+In the lobby, the host can invite AI seats as `AI1`, `AI2`, and so on, or
 remove them before starting. AI seats participate in normal 3–8 player play,
 with separate odd/even runtime policies under `keezboard/models/`.
 

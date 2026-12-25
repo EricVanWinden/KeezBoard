@@ -39,14 +39,14 @@ class GameEngineTests(unittest.TestCase):
         first_ai = engine.add_ai_player(state)
         second_ai = engine.add_ai_player(state)
 
-        self.assertEqual([first_ai.name, second_ai.name], ["AI 1", "AI 2"])
+        self.assertEqual([first_ai.name, second_ai.name], ["AI1", "AI2"])
         self.assertTrue(first_ai.is_ai)
         self.assertFalse(human.is_ai)
 
         engine.remove_ai_player(state, first_ai.id)
         self.assertEqual(
             [(player.name, player.seat) for player in state.players],
-            [("Eric", 0), ("Jamie", 1), ("AI 2", 2)],
+            [("Eric", 0), ("Jamie", 1), ("AI2", 2)],
         )
 
     def test_ai_seats_are_lobby_only_and_hands_remain_private(self) -> None:

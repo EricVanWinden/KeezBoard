@@ -98,16 +98,20 @@ def add_ai_player(state: GameState) -> Player:
     if len(state.players) >= 8:
         raise GameError("This room already has eight players.")
     used_ordinals = {
-        int(player.name[3:])
+        int(player.name.removeprefix("AI ").removeprefix("AI"))
         for player in state.players
-        if player.is_ai and player.name.startswith("AI ") and player.name[3:].isdigit()
+        if player.is_ai
+        and (
+            (player.name.startswith("AI ") and player.name[3:].isdigit())
+            or (player.name.startswith("AI") and player.name[2:].isdigit())
+        )
     }
     ordinal = 1
     while ordinal in used_ordinals:
         ordinal += 1
     player = Player(
         id=secrets.token_urlsafe(9),
-        name=f"AI {ordinal}",
+        name=f"AI{ordinal}",
         seat=len(state.players),
         token=secrets.token_urlsafe(32),
         is_ai=True,
