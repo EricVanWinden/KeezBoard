@@ -33,6 +33,41 @@ def make_card(card_id: str, rank: str) -> dict[str, str]:
 
 
 class GameEngineTests(unittest.TestCase):
+    def test_add_and_remove_ai_players_preserves_human_seat_order(self) -> None:
+        state = new_room("Eric")
+        human = add_player(state, "Jamie")
+        first_ai = engine.add_ai_player(state)
+        second_ai = engine.add_ai_player(state)
+
+        self.assertEqual([first_ai.name, second_ai.name], ["AI 1", "AI 2"])
+        self.assertTrue(first_ai.is_ai)
+        self.assertFalse(human.is_ai)
+
+        engine.remove_ai_player(state, first_ai.id)
+        self.assertEqual(
+            [(player.name, player.seat) for player in state.players],
+            [("Eric", 0), ("Jamie", 1), ("AI 2", 2)],
+        )
+
+    def test_ai_seats_are_lobby_only_and_hands_remain_private(self) -> None:
+        state = new_room("Eric")
+        ai = engine.add_ai_player(state)
+        add_player(state, "Jamie")
+        ai.hand = [make_card("ai-private", "A")]
+
+        state.status = "playing"
+        with self.assertRaisesRegex(GameError, "started"):
+            engine.add_ai_player(state)
+        with self.assertRaisesRegex(GameError, "started"):
+            engine.remove_ai_player(state, ai.id)
+
+        human = next(player for player in state.players if not player.is_ai)
+        view = engine.public_state(state, human, set(), False)
+        ai_row = next(player for player in view["players"] if player["id"] == ai.id)
+        self.assertTrue(ai_row["is_ai"])
+        self.assertNotIn("hand", ai_row)
+        self.assertNotIn("ai-private", str(view))
+
     def test_display_names_are_unique_and_can_reconnect_by_name(self) -> None:
         state = new_room("Eric")
         with self.assertRaisesRegex(GameError, "already in use"):
@@ -40,6 +75,28 @@ class GameEngineTests(unittest.TestCase):
         player = add_player(state, "Jamie")
         self.assertIs(player_for_name(state, "jamie"), player)
         self.assertIsNone(player_for_name(state, "Unknown"))
+
+    def test_notice_history_uses_configured_limit_and_public_state_includes_it(self) -> None:
+        state = new_room("Player 1", notice_limit=2)
+        for number in range(2, 5):
+            engine.add_player(state, f"Player {number}")
+        state.status = "playing"
+        state.notices = ["first", "second"]
+        engine._add_notice(state, "third")
+
+        self.assertEqual(state.notices, ["second", "third"])
+        self.assertEqual(
+            engine.public_state(state, state.players[0], set(), host=True)["notices"],
+            ["second", "third"],
+        )
+
+        state.notice_limit = 1000
+        state.notices.clear()
+        for index in range(1001):
+            engine._add_notice(state, str(index))
+        self.assertEqual(len(state.notices), 1000)
+        self.assertEqual(state.notices[0], "1")
+        self.assertEqual(state.notices[-1], "1000")
 
     def test_start_requires_three_players_and_seven_succeeds(self) -> None:
         state = build_state(2)
@@ -183,6 +240,7 @@ class GameEngineTests(unittest.TestCase):
         play_action(state, mover, capture)
         self.assertEqual(mover.pawns[0], 8)
         self.assertEqual(opponent.pawns[0], -1)
+        self.assertIn("discarding Player 3's pawn 1", state.notices[-1])
 
         state = build_state(3)
         mover = state.players[2]
@@ -199,6 +257,31 @@ class GameEngineTests(unittest.TestCase):
                 and action["moves"][0]["pawn"] == 0
                 for action in actions
             )
+        )
+
+    def test_split_seven_notice_identifies_captured_pawn(self) -> None:
+        state = build_state(4)
+        mover, opponent = state.players[:2]
+        mover.pawns[0] = 5
+        mover.pawns[1] = 10
+        opponent.pawns[0] = 56
+        mover.hand = [make_card("seven", "7")]
+
+        split = next(
+            action
+            for action in legal_actions(state, mover)
+            if action["type"] == "split"
+            and action["moves"]
+            == [
+                {"player_id": mover.id, "pawn": 0, "steps": 3},
+                {"player_id": mover.id, "pawn": 1, "steps": 4},
+            ]
+        )
+        play_action(state, mover, split)
+
+        self.assertEqual(opponent.pawns[0], -1)
+        self.assertTrue(
+            any("discarding Player 2's pawn 1" in notice for notice in state.notices)
         )
 
     def test_home_lane_blocks_overshoot_and_occupied_home_cells(self) -> None:
@@ -249,6 +332,26 @@ class GameEngineTests(unittest.TestCase):
         partner.pawns = [64, 65, 66, 67]
         self.assertFalse(
             any(action["type"] == "split" for action in legal_actions(state, player))
+        )
+
+    def test_split_seven_can_move_a_partner_home_lane_pawn_with_one_pawn_on_track(self) -> None:
+        state = build_state(4)
+        player = state.players[0]
+        partner = state.players[2]
+        player.pawns = [64, 65, 66, 67]
+        partner.pawns = [12, 66, 64, 67]
+        player.hand = [make_card("seven", "7")]
+
+        self.assertIn(
+            {
+                "card_id": "seven",
+                "type": "split",
+                "moves": [
+                    {"player_id": partner.id, "pawn": 2, "steps": 1},
+                    {"player_id": partner.id, "pawn": 0, "steps": 6},
+                ],
+            },
+            legal_actions(state, player),
         )
 
     def test_split_seven_cannot_finish_the_team(self) -> None:

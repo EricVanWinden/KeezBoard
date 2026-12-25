@@ -176,12 +176,24 @@ function renderLobby() {
         tools.append(button);
       }
       item.append(tools);
+      if (player.is_ai) {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.textContent = "Remove";
+        remove.setAttribute("aria-label", `Remove ${player.name}`);
+        remove.addEventListener("click", () => removeAi(player.id));
+        item.append(remove);
+      }
     }
     list.append(item);
   });
   const start = document.getElementById("start-button");
   start.hidden = !gameState.host;
   start.disabled = players.length < 3 || players.length > 8;
+  const inviteAi = document.getElementById("invite-ai-button");
+  inviteAi.hidden = !gameState.host;
+  inviteAi.disabled = players.length >= 8;
+  inviteAi.onclick = inviteAiPlayer;
   document.getElementById("stop-room-button").hidden = !gameState.host;
   document.getElementById("lobby-help").textContent = gameState.host
     ? "As host, you occupy a seat. Reorder seats before starting; opposite seats are partners in even-player games."
@@ -196,6 +208,26 @@ async function moveSeat(index, delta) {
     gameState = await request(`/api/rooms/${roomCode}/seats`, {
       method: "PUT",
       body: JSON.stringify({ player_ids: ids }),
+    });
+    render();
+  } catch (error) {
+    showError(error.message);
+  }
+}
+
+async function inviteAiPlayer() {
+  try {
+    gameState = await request(`/api/rooms/${roomCode}/ai`, { method: "POST" });
+    render();
+  } catch (error) {
+    showError(error.message);
+  }
+}
+
+async function removeAi(playerId) {
+  try {
+    gameState = await request(`/api/rooms/${roomCode}/ai/${encodeURIComponent(playerId)}`, {
+      method: "DELETE",
     });
     render();
   } catch (error) {

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import random
 import secrets
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -10,6 +11,7 @@ SUITS = ("hearts", "diamonds", "clubs", "spades")
 RANKS = ("A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K")
 ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 MAX_EMPTY_DEALS = 3
+DEFAULT_NOTICE_LIMIT = 1000
 
 
 class GameError(ValueError):
@@ -22,6 +24,7 @@ class Player:
     name: str
     seat: int
     token: str
+    is_ai: bool = False
     pawns: list[int] = field(default_factory=lambda: [-1, -1, -1, -1])
     hand: list[dict[str, str]] = field(default_factory=list)
 
@@ -42,9 +45,16 @@ class GameState:
     discard_pile: list[dict[str, str]] = field(default_factory=list)
     winner_player_ids: list[str] = field(default_factory=list)
     notices: list[str] = field(default_factory=list)
+    notice_limit: int = DEFAULT_NOTICE_LIMIT
+    deck_rng: random.Random | None = field(default=None, repr=False, compare=False)
 
 
-def new_room(host_name: str) -> GameState:
+def new_room(
+    host_name: str,
+    notice_limit: int = DEFAULT_NOTICE_LIMIT,
+) -> GameState:
+    if notice_limit < 0:
+        raise ValueError("notice_limit must be zero or greater.")
     name = _validate_name(host_name)
     player_id = secrets.token_urlsafe(9)
     player = Player(
@@ -59,6 +69,7 @@ def new_room(host_name: str) -> GameState:
         host_player_id=player_id,
         status="lobby",
         players=[player],
+        notice_limit=notice_limit,
     )
 
 
@@ -80,6 +91,41 @@ def add_player(state: GameState, display_name: str) -> Player:
     return player
 
 
+def add_ai_player(state: GameState) -> Player:
+    if state.status != "lobby":
+        raise GameError("AI players cannot be invited after the game has started.")
+    if len(state.players) >= 8:
+        raise GameError("This room already has eight players.")
+    used_ordinals = {
+        int(player.name[3:])
+        for player in state.players
+        if player.is_ai and player.name.startswith("AI ") and player.name[3:].isdigit()
+    }
+    ordinal = 1
+    while ordinal in used_ordinals:
+        ordinal += 1
+    player = Player(
+        id=secrets.token_urlsafe(9),
+        name=f"AI {ordinal}",
+        seat=len(state.players),
+        token=secrets.token_urlsafe(32),
+        is_ai=True,
+    )
+    state.players.append(player)
+    return player
+
+
+def remove_ai_player(state: GameState, player_id: str) -> None:
+    if state.status != "lobby":
+        raise GameError("AI players cannot be removed after the game has started.")
+    player = next((item for item in state.players if item.id == player_id), None)
+    if player is None or not player.is_ai:
+        raise GameError("That AI player was not found.")
+    state.players.remove(player)
+    for seat, remaining in enumerate(sorted(state.players, key=lambda item: item.seat)):
+        remaining.seat = seat
+
+
 def reorder_seats(state: GameState, player_ids: list[str]) -> None:
     if state.status != "lobby":
         raise GameError("Seat order is locked after the game starts.")
@@ -91,7 +137,7 @@ def reorder_seats(state: GameState, player_ids: list[str]) -> None:
         by_id[player_id].seat = seat
 
 
-def start_game(state: GameState) -> None:
+def start_game(state: GameState, seed: int | None = None) -> None:
     if state.status != "lobby":
         raise GameError("This room has already started.")
     if not 3 <= len(state.players) <= 8:
@@ -103,6 +149,7 @@ def start_game(state: GameState) -> None:
     state.first_seat = 0
     state.winner_player_ids.clear()
     state.notices.clear()
+    state.deck_rng = random.Random(seed) if seed is not None else None
     _deal_next(state)
     _seek_turn(state, state.first_seat - 1)
 
@@ -155,10 +202,16 @@ def play_action(
     if requested_action not in options:
         raise GameError("That move is not legal.")
 
-    _apply_action(state, requested_action)
+    captured_pawns = _apply_action(state, requested_action)
     player.hand.remove(card)
     state.discard_pile.append(card)
-    description = _describe_action(state, player, card, requested_action)
+    description = _describe_action(
+        state,
+        player,
+        card,
+        requested_action,
+        captured_pawns,
+    )
     _add_notice(state, description)
 
     winner = _find_winner(state)
@@ -188,6 +241,7 @@ def public_state(
             "seat": player.seat,
             "pawns": list(player.pawns),
             "hand_count": len(player.hand),
+            "is_ai": player.is_ai,
             "online": player.id in connected_player_ids,
             "is_you": player.id == viewer.id,
             "partner_id": _partner(state, player).id if _is_paired(state) else None,
@@ -219,10 +273,11 @@ def public_state(
         "waiting_for_reconnect": bool(
             current
             and state.status == "playing"
+            and not current.is_ai
             and current.id not in connected_player_ids
         ),
         "winner_player_ids": list(state.winner_player_ids),
-        "notices": list(state.notices[-8:]),
+        "notices": list(state.notices),
         "legal_actions": legal_actions(state, viewer),
     }
 
@@ -269,13 +324,13 @@ def _piece_types(player_count: int) -> list[str]:
 def _deal_next(state: GameState) -> None:
     if state.deal_number == 0:
         state.deal_in_cycle = 1
-        state.deck = _new_deck(state.deal_number + 1, len(state.players))
+        state.deck = _new_deck(state.deal_number + 1, len(state.players), state.deck_rng)
         state.discard_pile.clear()
         state.first_seat = 0
         state.hand_size = 5
     elif state.deal_in_cycle == 3:
         state.deal_in_cycle = 1
-        state.deck = _new_deck(state.deal_number + 1, len(state.players))
+        state.deck = _new_deck(state.deal_number + 1, len(state.players), state.deck_rng)
         state.discard_pile.clear()
         state.first_seat = (state.first_seat + 1) % len(state.players)
         state.hand_size = 5
@@ -307,7 +362,11 @@ def _deal_next(state: GameState) -> None:
             _add_notice(state, f"{player.name} had no Ace or King and discarded hand ({discarded_ranks}).")
 
 
-def _new_deck(cycle: int, player_count: int) -> list[dict[str, str]]:
+def _new_deck(
+    cycle: int,
+    player_count: int,
+    rng: random.Random | None = None,
+) -> list[dict[str, str]]:
     cards = [
         {
             "id": f"{cycle}-{player_index}-{rank}",
@@ -317,7 +376,10 @@ def _new_deck(cycle: int, player_count: int) -> list[dict[str, str]]:
         for player_index in range(player_count)
         for rank in RANKS
     ]
-    secrets.SystemRandom().shuffle(cards)
+    if rng is None:
+        secrets.SystemRandom().shuffle(cards)
+    else:
+        rng.shuffle(cards)
     return cards
 
 
@@ -430,7 +492,7 @@ def _legal_actions_for_card(
                             "moves": [{"player_id": owner.id, "pawn": pawn_index, "steps": 7}],
                         }
                     )
-        if _is_paired(state) and _team_pawns_out(state, player) > 1:
+        if _is_paired(state):
             for first_owner in controlled:
                 for first_pawn in range(4):
                     for first_steps in range(1, 7):
@@ -543,7 +605,8 @@ def _can_move(state: GameState, player: Player, pawn_index: int, steps: int) -> 
     return True
 
 
-def _apply_action(state: GameState, action: dict[str, Any]) -> None:
+def _apply_action(state: GameState, action: dict[str, Any]) -> list[tuple[str, int]]:
+    captured_pawns: list[tuple[str, int]] = []
     for move in action["moves"]:
         owner = _player_by_id(state, move["player_id"])
         if action["type"] == "setup":
@@ -552,10 +615,19 @@ def _apply_action(state: GameState, action: dict[str, Any]) -> None:
             target = _player_by_id(state, move["target_player_id"])
             _apply_swap(state, owner, move["pawn"], target, move["target_pawn"])
         else:
-            _apply_move(state, owner, move["pawn"], move["steps"])
+            captured_pawns.extend(
+                _apply_move(state, owner, move["pawn"], move["steps"])
+            )
+    return captured_pawns
 
 
-def _apply_move(state: GameState, player: Player, pawn_index: int, steps: int) -> None:
+def _apply_move(
+    state: GameState,
+    player: Player,
+    pawn_index: int,
+    steps: int,
+) -> list[tuple[str, int]]:
+    captured_pawns: list[tuple[str, int]] = []
     track_length = _track_length(state)
     position = player.pawns[pawn_index]
     target = (position + steps) % track_length if steps < 0 else position + steps
@@ -567,8 +639,10 @@ def _apply_move(state: GameState, player: Player, pawn_index: int, steps: int) -
                     other.id != player.id or index != pawn_index
                 ) and 0 <= other_position < track_length:
                     if _global_position(other, other_position, state) == global_target:
+                        captured_pawns.append((other.id, index))
                         other.pawns[index] = -1
     player.pawns[pawn_index] = target
+    return captured_pawns
 
 
 def _apply_swap(
@@ -689,6 +763,7 @@ def _describe_action(
     player: Player,
     card: dict[str, str],
     action: dict[str, Any],
+    captured_pawns: list[tuple[str, int]],
 ) -> str:
     if action["type"] == "setup":
         move = action["moves"][0]
@@ -699,12 +774,26 @@ def _describe_action(
         target = _player_by_id(state, move["target_player_id"])
         return f"{player.name} swapped a pawn with {target.name} using a Jack."
     if action["type"] == "split":
-        return f"{player.name} split a Seven across two pawns."
-    move = action["moves"][0]
-    owner = _player_by_id(state, move["player_id"])
-    return f"{player.name} played {card['rank']} and moved {owner.name}'s pawn {move['pawn'] + 1}."
+        description = f"{player.name} split a Seven across two pawns"
+    else:
+        move = action["moves"][0]
+        owner = _player_by_id(state, move["player_id"])
+        description = (
+            f"{player.name} played {card['rank']} and moved "
+            f"{owner.name}'s pawn {move['pawn'] + 1}"
+        )
+    if captured_pawns:
+        discarded = " and ".join(
+            f"{_player_by_id(state, player_id).name}'s pawn {pawn + 1}"
+            for player_id, pawn in captured_pawns
+        )
+        return f"{description}, discarding {discarded}."
+    return f"{description}."
 
 
 def _add_notice(state: GameState, message: str) -> None:
     state.notices.append(message)
-    del state.notices[:-20]
+    if state.notice_limit <= 0:
+        state.notices.clear()
+    else:
+        del state.notices[:-state.notice_limit]

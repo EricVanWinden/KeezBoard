@@ -17,15 +17,19 @@ from keezboard.engine import (
     GameError,
     GameState,
     Player,
+    add_ai_player,
     add_player,
     new_room,
     player_for_name,
     player_for_token,
     play_action,
     public_state,
+    remove_ai_player,
     reorder_seats,
     start_game,
 )
+from keezboard.engine import legal_actions, _seek_turn
+from keezboard.runtime_ai import load_policies, policy_for_state
 from keezboard.storage import StateStore
 
 
@@ -93,12 +97,17 @@ class Connections:
 store = StateStore()
 connections = Connections()
 mutation_lock = asyncio.Lock()
+ai_policies = {}
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     store.initialize()
     app.state.game = store.load()
+    global ai_policies
+    ai_policies = load_policies()
+    if app.state.game is not None:
+        await run_ai_turns(app)
     yield
 
 
@@ -196,6 +205,45 @@ async def update_seats(
     return _view_state(state, viewer, host=True)
 
 
+@app.post("/api/rooms/{code}/ai", status_code=201)
+async def invite_ai(
+    code: str,
+    request: Request,
+    host_token: str | None = Header(default=None, alias="X-Host-Token"),
+) -> dict[str, Any]:
+    async with mutation_lock:
+        state = _get_game(request, code)
+        _require_host(state, host_token)
+        try:
+            player = add_ai_player(state)
+        except GameError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        store.save(state)
+    await connections.broadcast(state)
+    viewer = next(player for player in state.players if player.id == state.host_player_id)
+    return _view_state(state, viewer, host=True)
+
+
+@app.delete("/api/rooms/{code}/ai/{player_id}")
+async def remove_ai(
+    code: str,
+    player_id: str,
+    request: Request,
+    host_token: str | None = Header(default=None, alias="X-Host-Token"),
+) -> dict[str, Any]:
+    async with mutation_lock:
+        state = _get_game(request, code)
+        _require_host(state, host_token)
+        try:
+            remove_ai_player(state, player_id)
+        except GameError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        store.save(state)
+    await connections.broadcast(state)
+    viewer = next(player for player in state.players if player.id == state.host_player_id)
+    return _view_state(state, viewer, host=True)
+
+
 @app.post("/api/rooms/{code}/start")
 async def begin_game(
     code: str,
@@ -211,6 +259,7 @@ async def begin_game(
             raise HTTPException(status_code=400, detail=str(error)) from error
         store.save(state)
     await connections.broadcast(state)
+    await run_ai_turns(request.app)
     viewer = next(player for player in state.players if player.id == state.host_player_id)
     return _view_state(state, viewer, host=True)
 
@@ -248,6 +297,7 @@ async def move(
             raise HTTPException(status_code=400, detail=str(error)) from error
         store.save(state)
     await connections.broadcast(state)
+    await run_ai_turns(request.app)
     return _view_state(state, player, host=player.id == state.host_player_id)
 
 
@@ -280,6 +330,38 @@ async def websocket_state(websocket: WebSocket, code: str) -> None:
         pass
     finally:
         connections.remove(websocket)
+        await connections.broadcast(state)
+
+
+async def run_ai_turns(app: FastAPI) -> None:
+    while True:
+        async with mutation_lock:
+            state: GameState | None = app.state.game
+            if state is None or state.status != "playing":
+                return
+            current = next(
+                (player for player in state.players if player.seat == state.current_seat),
+                None,
+            )
+            if current is None or not current.is_ai:
+                return
+
+            actions = legal_actions(state, current)
+            if actions:
+                try:
+                    action_index = policy_for_state(ai_policies, state)(state, actions)
+                except Exception as error:
+                    raise RuntimeError(
+                        f"AI inference failed for {current.name}: {error}"
+                    ) from error
+                if action_index < 0 or action_index >= len(actions):
+                    raise RuntimeError(
+                        f"AI policy selected invalid action index {action_index}"
+                    )
+                play_action(state, current, actions[action_index])
+            else:
+                _seek_turn(state, current.seat)
+            store.save(state)
         await connections.broadcast(state)
 
 
