@@ -84,10 +84,19 @@ class GameEngineTests(unittest.TestCase):
         state.notices = ["first", "second"]
         engine._add_notice(state, "third")
 
-        self.assertEqual(state.notices, ["second", "third"])
+        self.assertEqual(
+            state.notices,
+            [
+                {"en": "second", "nl": "second"},
+                {"en": "third", "nl": "third"},
+            ],
+        )
         self.assertEqual(
             engine.public_state(state, state.players[0], set(), host=True)["notices"],
-            ["second", "third"],
+            [
+                {"en": "second", "nl": "second"},
+                {"en": "third", "nl": "third"},
+            ],
         )
 
         state.notice_limit = 1000
@@ -95,8 +104,32 @@ class GameEngineTests(unittest.TestCase):
         for index in range(1001):
             engine._add_notice(state, str(index))
         self.assertEqual(len(state.notices), 1000)
-        self.assertEqual(state.notices[0], "1")
-        self.assertEqual(state.notices[-1], "1000")
+        self.assertEqual(state.notices[0], {"en": "1", "nl": "1"})
+        self.assertEqual(state.notices[-1], {"en": "1000", "nl": "1000"})
+
+    def test_bilingual_notices_and_legacy_persistence_are_normalized(self) -> None:
+        state = new_room("Eric")
+        engine._add_notice(
+            state,
+            {"en": "Eric won the game.", "nl": "Eric heeft het spel gewonnen."},
+        )
+
+        view = engine.public_state(state, state.players[0], set(), host=True)
+        self.assertEqual(
+            view["notices"][-1],
+            {"en": "Eric won the game.", "nl": "Eric heeft het spel gewonnen."},
+        )
+
+        legacy = engine.from_dict(
+            {
+                **engine.to_dict(state),
+                "notices": ["Historical English notice"],
+            }
+        )
+        self.assertEqual(
+            legacy.notices,
+            [{"en": "Historical English notice", "nl": "Historical English notice"}],
+        )
 
     def test_start_requires_three_players_and_seven_succeeds(self) -> None:
         state = build_state(2)
@@ -159,7 +192,7 @@ class GameEngineTests(unittest.TestCase):
             player.pawns[0] = 0
             engine._deal_next(state)
             self.assertEqual(len(player.hand), 5)
-            self.assertFalse(any("no Ace or King" in notice for notice in state.notices))
+            self.assertFalse(any("no Ace or King" in notice["en"] for notice in state.notices))
 
         with patch("keezboard.engine._new_deck", return_value=ordered_deck.copy()):
             state = build_state(3)
@@ -168,7 +201,7 @@ class GameEngineTests(unittest.TestCase):
             engine._deal_next(state)
             self.assertEqual(player.hand, [])
             self.assertEqual(len(state.discard_pile), 5)
-            self.assertTrue(any("no Ace or King" in notice for notice in state.notices))
+            self.assertTrue(any("no Ace or King" in notice["en"] for notice in state.notices))
 
     def test_deck_has_one_thirteen_card_suit_set_per_player(self) -> None:
         for player_count in range(3, 9):
@@ -240,7 +273,12 @@ class GameEngineTests(unittest.TestCase):
         play_action(state, mover, capture)
         self.assertEqual(mover.pawns[0], 8)
         self.assertEqual(opponent.pawns[0], -1)
-        self.assertIn("discarding Player 3's pawn 1", state.notices[-1])
+        self.assertTrue(
+            any(
+                "discarding Player 3's pawn 1" in notice["en"]
+                for notice in state.notices
+            )
+        )
 
         state = build_state(3)
         mover = state.players[2]
@@ -281,7 +319,7 @@ class GameEngineTests(unittest.TestCase):
 
         self.assertEqual(opponent.pawns[0], -1)
         self.assertTrue(
-            any("discarding Player 2's pawn 1" in notice for notice in state.notices)
+            any("discarding Player 2's pawn 1" in notice["en"] for notice in state.notices)
         )
 
     def test_home_lane_blocks_overshoot_and_occupied_home_cells(self) -> None:
@@ -417,8 +455,8 @@ class GameEngineTests(unittest.TestCase):
         self.assertEqual(state.current_seat, next_player.seat)
         self.assertTrue(
             any(
-                "no legal move" in notice
-                and "(K)" in notice
+                "no legal move" in notice["en"]
+                and "(K)" in notice["en"]
                 for notice in state.notices
             )
         )

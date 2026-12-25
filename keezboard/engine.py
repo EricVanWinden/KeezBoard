@@ -12,6 +12,7 @@ RANKS = ("A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K")
 ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 MAX_EMPTY_DEALS = 3
 DEFAULT_NOTICE_LIMIT = 1000
+Notice = dict[str, str]
 
 
 class GameError(ValueError):
@@ -44,7 +45,7 @@ class GameState:
     deck: list[dict[str, str]] = field(default_factory=list)
     discard_pile: list[dict[str, str]] = field(default_factory=list)
     winner_player_ids: list[str] = field(default_factory=list)
-    notices: list[str] = field(default_factory=list)
+    notices: list[Notice | str] = field(default_factory=list)
     notice_limit: int = DEFAULT_NOTICE_LIMIT
     deck_rng: random.Random | None = field(default=None, repr=False, compare=False)
 
@@ -219,7 +220,13 @@ def play_action(
         state.status = "finished"
         state.winner_player_ids = winner
         names = " and ".join(_player_by_id(state, player_id).name for player_id in winner)
-        _add_notice(state, f"{names} won the game.")
+        _add_notice(
+            state,
+            {
+                "en": f"{names} won the game.",
+                "nl": f"{names} heeft het spel gewonnen.",
+            },
+        )
         return
 
     _seek_turn(state, player.seat)
@@ -277,18 +284,21 @@ def public_state(
             and current.id not in connected_player_ids
         ),
         "winner_player_ids": list(state.winner_player_ids),
-        "notices": list(state.notices),
+        "notices": [_normalize_notice(notice) for notice in state.notices],
         "legal_actions": legal_actions(state, viewer),
     }
 
 
 def to_dict(state: GameState) -> dict[str, Any]:
-    return asdict(state)
+    values = asdict(state)
+    values["notices"] = [_normalize_notice(notice) for notice in state.notices]
+    return values
 
 
 def from_dict(data: dict[str, Any]) -> GameState:
     values = dict(data)
     values["players"] = [Player(**player) for player in values["players"]]
+    values["notices"] = [_normalize_notice(notice) for notice in values.get("notices", [])]
     return GameState(**values)
 
 
@@ -359,7 +369,13 @@ def _deal_next(state: GameState) -> None:
             discarded_ranks = ", ".join(card["rank"] for card in player.hand)
             state.discard_pile.extend(player.hand)
             player.hand.clear()
-            _add_notice(state, f"{player.name} had no Ace or King and discarded hand ({discarded_ranks}).")
+            _add_notice(
+                state,
+                {
+                    "en": f"{player.name} had no Ace or King and discarded hand ({discarded_ranks}).",
+                    "nl": f"{player.name} had geen Aas of Heer en heeft de kaarten weggegooid ({discarded_ranks}).",
+                },
+            )
 
 
 def _new_deck(
@@ -399,7 +415,13 @@ def _seek_turn(state: GameState, after_seat: int) -> None:
                 discarded_ranks = ", ".join(card["rank"] for card in player.hand)
                 state.discard_pile.extend(player.hand)
                 player.hand.clear()
-                _add_notice(state, f"{player.name} had no legal move; hand was discarded ({discarded_ranks}).")
+                _add_notice(
+                    state,
+                    {
+                        "en": f"{player.name} had no legal move; hand was discarded ({discarded_ranks}).",
+                        "nl": f"{player.name} had geen geldige zet; de kaarten zijn weggegooid ({discarded_ranks}).",
+                    },
+                )
                 continue
             state.current_seat = seat
             found = True
@@ -412,7 +434,13 @@ def _seek_turn(state: GameState, after_seat: int) -> None:
         empty_deals += 1
         if empty_deals >= MAX_EMPTY_DEALS:
             state.status = "stalled"
-            _add_notice(state, "No legal moves are available. The host can create a new room.")
+            _add_notice(
+                state,
+                {
+                    "en": "No legal moves are available. The host can create a new room.",
+                    "nl": "Er zijn geen geldige zetten beschikbaar. De gastheer kan een nieuwe kamer maken.",
+                },
+            )
             return
 
 
@@ -764,35 +792,62 @@ def _describe_action(
     card: dict[str, str],
     action: dict[str, Any],
     captured_pawns: list[tuple[str, int]],
-) -> str:
+) -> Notice:
     if action["type"] == "setup":
         move = action["moves"][0]
         owner = _player_by_id(state, move["player_id"])
-        return f"{player.name} played {card['rank']} to set up {owner.name}'s pawn {move['pawn'] + 1}."
+        return {
+            "en": f"{player.name} played {card['rank']} to set up {owner.name}'s pawn {move['pawn'] + 1}.",
+            "nl": f"{player.name} speelde {card['rank']} om pion {move['pawn'] + 1} van {owner.name} in te zetten.",
+        }
     if action["type"] == "swap":
         move = action["moves"][0]
         target = _player_by_id(state, move["target_player_id"])
-        return f"{player.name} swapped a pawn with {target.name} using a Jack."
+        return {
+            "en": f"{player.name} swapped a pawn with {target.name} using a Jack.",
+            "nl": f"{player.name} wisselde een pion met {target.name} met een Boer.",
+        }
     if action["type"] == "split":
-        description = f"{player.name} split a Seven across two pawns"
+        description_en = f"{player.name} split a Seven across two pawns"
+        description_nl = f"{player.name} verdeelde een Zeven over twee pionnen"
     else:
         move = action["moves"][0]
         owner = _player_by_id(state, move["player_id"])
-        description = (
+        description_en = (
             f"{player.name} played {card['rank']} and moved "
             f"{owner.name}'s pawn {move['pawn'] + 1}"
         )
+        description_nl = (
+            f"{player.name} speelde {card['rank']} en zette "
+            f"pion {move['pawn'] + 1} van {owner.name}"
+        )
     if captured_pawns:
-        discarded = " and ".join(
+        discarded_en = " and ".join(
             f"{_player_by_id(state, player_id).name}'s pawn {pawn + 1}"
             for player_id, pawn in captured_pawns
         )
-        return f"{description}, discarding {discarded}."
-    return f"{description}."
+        discarded_nl = " en ".join(
+            f"pion {pawn + 1} van {_player_by_id(state, player_id).name}"
+            for player_id, pawn in captured_pawns
+        )
+        return {
+            "en": f"{description_en}, discarding {discarded_en}.",
+            "nl": f"{description_nl}, waarbij {discarded_nl} wordt geslagen.",
+        }
+    return {"en": f"{description_en}.", "nl": f"{description_nl}."}
 
 
-def _add_notice(state: GameState, message: str) -> None:
-    state.notices.append(message)
+def _normalize_notice(notice: Notice | str) -> Notice:
+    if isinstance(notice, dict):
+        english = str(notice.get("en") or notice.get("nl") or "")
+        dutch = str(notice.get("nl") or english)
+        return {"en": english, "nl": dutch}
+    return {"en": notice, "nl": notice}
+
+
+def _add_notice(state: GameState, message: Notice | str) -> None:
+    state.notices = [_normalize_notice(notice) for notice in state.notices]
+    state.notices.append(_normalize_notice(message))
     if state.notice_limit <= 0:
         state.notices.clear()
     else:
