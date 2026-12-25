@@ -1,20 +1,24 @@
-# PBI 003: Train a Keez RL model with PettingZoo
+# PBI 003: Train even- and odd-player Keez RL models with PettingZoo
 
-Status: Implemented 2026-12-23. Historical, may be outdated; ADRs and code are authoritative.
+Status: Draft
 
-- Work item: PBI 003, `Train a Keez RL model with PettingZoo` (ID unavailable; no Azure DevOps work item used)
-- Requirements source: [DigitalKeezRequirements_003.md](DigitalKeezRequirements_003.md), developer-confirmed 2026-12-23
-- Historical spec: None
+- Work item: PBI 003, `Train even- and odd-player Keez RL models with PettingZoo` (ID unavailable; no Azure DevOps work item used)
+- Requirements source: [DigitalKeezRequirements_003.md](DigitalKeezRequirements_003.md), developer-confirmed 2026-12-25
+- Historical spec: The 2026-12-23 4-player-only implementation assumptions are superseded by this document.
 
 ## Acceptance criteria
 
-1. AC1: Given the Keez 4-player paired game engine, when a maintainer starts training, then a PettingZoo-compatible environment trains one cooperative team policy using the existing rules and produces a model artifact.
-2. AC2: Given a 52-card four-player deck, when each evaluation round deals the existing 5-, 4-, and 4-card deal cycle, then the training environment uses the resulting board, hands, and legal moves to evaluate the policy under the existing game rules.
-3. AC3: Given the trained cooperative policy controls both members of one team, when that team competes for 20 seeded evaluation rounds, then the evaluator records the combined pawns in home for both team members after each round.
-4. AC4: Given the policy and a random legal-move baseline run under comparable seeded 4-player conditions, when both results are compared, then the policy shows a statistically significant improvement in average combined pawns in home; the actual seeds and their coverage are recorded in the benchmark report.
-5. AC5: Given a successful or failed benchmark, when training finishes, then the system preserves the model artifact and writes a benchmark report containing configuration, seed coverage, baseline scores, policy scores, and the pass/fail result.
-6. AC6: Given a model artifact is stored, when the maintainer selects a configurable output path, then the default location is the repository model-assets directory and the artifact and report remain available outside runtime gameplay code.
-7. AC7: Given an experimental model that does not beat the random baseline significantly, when benchmark evaluation completes, then it remains available and is clearly marked experimental/failed rather than silently promoted.
+ACs below are copied from the requirements source and remain the source of truth.
+
+1. AC1: Given a maintainer starts a training CLI run, when the required model-selection argument is missing or is not `even` or `odd`, then the CLI reports a clear error and does not start training.
+2. AC2: Given a maintainer selects the even model, when training completes, then one model artifact trained using 4-, 6-, and 8-player games is available for all three configurations and controls both partners of a team without count-specific retraining.
+3. AC3: Given a maintainer selects the odd model, when training completes, then one model artifact trained using 3-, 5-, and 7-player games is available for all three configurations and plays for an individual player without count-specific retraining.
+4. AC4: Given training or evaluation runs for any supported player count, when a game is dealt and played, then the PettingZoo-compatible environment uses the existing board layout, legal moves, game rules, and 5-, 4-, and 4-card deal cycle, with 13 cards per player in the deck.
+5. AC5: Given either model is evaluated for a supported player count, when its results are compared with a random legal-move baseline, then the comparison uses the same seeds for policy and baseline and at least 20 seeded rounds for that count; runs with fewer rounds are exploratory and cannot pass the benchmark.
+6. AC6: Given the even model is evaluated for 4, 6, and 8 players, when each configuration is benchmarked separately, then each must show a statistically significant improvement over the random baseline in average combined team pawns in home for the model to pass.
+7. AC7: Given the odd model is evaluated for 3, 5, and 7 players, when each configuration is benchmarked separately, then each must show a statistically significant improvement over the random baseline in average individual pawns in home, and the model's observed win rate must be at least the baseline's, for the model to pass.
+8. AC8: Given a model is benchmarked, when the benchmark completes, then its report records results separately for every supported player count, including configuration, seed coverage, baseline and policy scores and win rates, and pass/fail status. The model artifact is retained if any configuration fails, and the model is marked experimental/failed rather than silently promoted.
+9. AC9: Given a maintainer selects an output path, when a model and its report are written, then the default location is the repository model-assets directory, the artifact and report remain outside runtime gameplay code, and concurrent CLI runs do not mix or overwrite one another's outputs.
 
 ## Root cause
 
@@ -22,80 +26,96 @@ Not applicable: this is a PBI, not a Bug.
 
 ## Solution sketch
 
-Add a self-contained training package beside the game engine rather than integrating it into the FastAPI/runtime path. The package will provide an AEC PettingZoo environment, a PPO training entry point using the Stable-Baselines3 ecosystem, and a deterministic evaluator that compares a trained shared team policy with a random legal-move baseline in both paired seating orientations.
+Add a required `--model {even,odd}` selection to the training CLI. The even mode uses one count-agnostic PPO policy to train and evaluate 4-, 6-, and 8-player paired games, controlling both partners of a team. The odd mode uses one count-agnostic PPO policy to train and evaluate 3-, 5-, and 7-player individual games, controlling one individual player. Training cycles through the selected mode's supported player counts rather than creating separate models per count.
 
-The existing `GameState`, `legal_actions`, `play_action`, and deal/rules engine remain authoritative. A seeded-deck seam makes paired 20-round comparisons reproducible without changing normal runtime randomness.
+The existing `GameState`, `start_game`, `legal_actions`, `play_action`, board layouts, and deal/rules engine remain authoritative. A parameterized PettingZoo AEC/Gym environment supplies observations and legal-action masks for 3–8 players, with fixed-size model observations padded for unused seats and explicit player, seat, deal, and hand context. Opponents use random legal moves in training and benchmarking.
 
-The CLI will accept timesteps, output path, seed list, evaluation-round count, and benchmark alpha. Defaults cover `1000-1019`, one-sided paired t-test at alpha 0.05, and `model-assets/<run-id>/`. Each run writes `policy.zip` and `benchmark-report.json`, including configuration, actual seeds, per-seed baseline/policy scores, team orientation coverage, statistics, and pass/fail status. Failed models remain as explicit experimental artifacts and are never copied or promoted as runtime assets.
+The benchmark creates separate results for every supported player count. The even benchmark compares average combined team pawns in home. The odd benchmark compares average individual pawns in home and also requires the policy win rate to meet or exceed baseline win rate. Policy and baseline use the same seeds; fewer than 20 distinct seeded rounds for a count are exploratory and cannot pass.
+
+The report contains one record per supported count, seed coverage, baseline/policy scores and win rates, statistical result, and pass/fail status. A failed count or insufficient coverage retains the artifact but marks the overall model `experimental/failed`; no runtime promotion occurs.
 
 ## Implementation decisions
 
-1. Use a PettingZoo AEC environment for one 4-player paired game - it matches the existing turn-by-turn engine and PettingZoo's turn model.
-2. Train one shared cooperative team policy - all observations/actions come through the same PPO policy; it acts for both seats in the cooperative team.
-3. Use Stable-Baselines3-compatible PPO with invalid-action masking - only existing `legal_actions` are selectable, preserving rules as the action authority.
-4. Use 20 configurable seeded rounds (default `1000-1019`) - fixed coverage makes benchmark reports reproducible.
-5. Compare paired policy/baseline differences with a one-sided paired t-test at alpha 0.05 - policy mean combined pawns in home must be significantly higher.
-6. Mirror team seating: run the policy against random moves in seats 0/2 and 1/3, while using the same seeds and mirror orientation - this removes first-team/seat bias.
-7. Record every artifact per run under `model-assets/<run-id>/` - configurable output remains outside runtime gameplay code and failed runs remain experimental.
-8. Preserve normal runtime behavior; add seeded randomness only as an optional engine seam - no gameplay/UI/API changes for PBI 003.
+1. Require `--model even|odd` - a clear, missing-safe selector prevents ambiguous or 4-player-only training.
+2. Train one artifact per player family - shared observations and engine interactions support 4/6/8 or 3/5/7 without count-specific retraining.
+3. Preserve the existing engine as rule authority - the environment adapts counts and controlled seats but does not duplicate rules.
+4. Use random legal-opponent moves - policy and baseline comparisons measure policy quality under the same opponent behavior.
+5. Benchmark every supported count separately - a per-count result prevents one successful configuration from masking another.
+6. Use the same seeds and at least 20 rounds per count - the seeds make policy/baseline comparisons reproducible and insufficient coverage cannot pass.
+7. Use fixed-size count-agnostic observations - stable PPO model input supports every player count in a family with padding for unused seats.
+8. Isolate output directories - UUID defaults and create-only explicit run IDs prevent concurrent runs from mixing or overwriting outputs.
+9. Retain failed artifacts and never promote them - report status is authoritative and runtime gameplay code remains unchanged.
 
 ## Seams
 
 | Seam | Kind | Existing or new | Notes |
 |------|------|-----------------|-------|
-| KeezBoard AEC environment | public module / PettingZoo environment | new | Wraps a 4-player `GameState`; exposes team observations, masked legal actions, cooperative reward, terminate/truncate, and seed reset. |
-| Seeded deck factory | game-engine extension | existing engine, new optional seam | Supplies deterministic training/evaluation randomness; normal games retain existing shuffled behavior. |
-| Training CLI | maintainer command/module interface | new | Configures timesteps, seeds, rounds, output path, alpha, and run ID; writes artifact/report. |
-| Policy artifact contract | file interface | new | `policy.zip` in a run directory, loadable by the future PBI 002 runtime integration. |
-| Benchmark report contract | JSON file interface | new | Configuration, seed list, orientations, baseline/policy scores, paired statistics, pass/fail, and experimental status. |
-| Engine rule interfaces | module APIs | existing | `start_game`, deal-cycle behavior, `legal_actions`, `play_action`, and pawn-home state remain the rule source of truth. |
+| Training CLI | maintainer command/module interface | existing CLI, new model selector/count orchestration | Requires `--model`, validates `even` or `odd`, routes to one family, and writes isolated run output. |
+| Keez PettingZoo AEC environment | public module/PettingZoo environment | existing, updated for 3–8 players | Uses existing engine start/deal/move APIs and masks by existing `legal_actions`. |
+| Keez Gym training environment | Gymnasium environment | existing, updated for family/count mode | Advances random-opponent turns and returns count-agnostic observations and shaping rewards. |
+| Seeded engine deal seam | game-engine extension | existing | Verifies 52 cards, 13 cards per player, and 5/4/4 deal order for all 3–8 configurations. |
+| Even benchmark | evaluator/module interface | existing 4-player benchmark, generalized | Controls opposite-seat partners and compares average combined pawns in home separately for 4, 6, and 8. |
+| Odd benchmark | evaluator/module interface | new | Controls one individual seat and compares individual pawns in home plus observed win rate separately for 3, 5, and 7. |
+| Policy artifact contract | file interface | existing format, updated model contract | `policy.zip` is family-specific and reusable across supported counts; no runtime loader is added. |
+| Benchmark report contract | JSON file interface | existing report, generalized | Includes family/configuration, seed coverage, policy/baseline scores and win rates, statistical result, and pass/fail status per count. |
 
 ## AC verification mapping
 
 | AC | Interface or document | Check |
 |----|-----------------------|-------|
-| AC1 | AEC environment + training CLI + policy artifact | Unit test and training smoke prove a 4-player PettingZoo environment trains and writes `policy.zip`. |
-| AC2 | AEC environment reset/step + deal-cycle seam | Unit test uses a 52-card 4-player setup and verifies 5/4/4 rounds, board/hands, and only existing legal moves. |
-| AC3 | evaluator | Test 20 fixed seeds and verify one per-round combined-team pawns-in-home value is recorded for policy control. |
-| AC4 | benchmark report/statistics | Test mirrored seat orientations and paired t-test p-value; verify policy improvement threshold and seed coverage. |
-| AC5 | training CLI/report writer | Integration test for success and failure; report fields/configuration/artifact preservation are verified. |
-| AC6 | CLI output path/default | Unit test verifies configurable path and default `model-assets/<run-id>/`; no runtime code imports assets. |
-| AC7 | promotion/report status | Test below-threshold result remains on disk and marks `experimental`/`failed`, with no runtime-promotion side effect. |
+| AC1 | Training CLI parser | Missing/invalid `--model` tests prove clear errors and no training call. |
+| AC2 | Even environment and training CLI | Tests prove 4/6/8 training coverage, partner control, and reuse of one even artifact. |
+| AC3 | Odd environment and training CLI | Tests prove 3/5/7 training coverage, individual control, and reuse of one odd artifact. |
+| AC4 | Parameterized AEC/Gym environment and engine | Tests prove existing layouts/rules/legal moves, 52-card deal, 5/4/4 cycle, and 13 cards per player for every count. |
+| AC5 | Benchmark evaluator | Fixed-seed tests prove policy/baseline seed equality and 20-round minimum; fewer-round runs remain non-passing. |
+| AC6 | Even benchmark/report | Per-count tests prove statistically significant improvement in combined team pawns in home for 4, 6, and 8. |
+| AC7 | Odd benchmark/report | Per-count tests prove significant individual-pawn improvement and policy win rate at least baseline for 3, 5, and 7. |
+| AC8 | Artifact/report writer | Report tests prove separate count records, complete coverage/scores/win rates/status, retained artifact, and experimental/failed status on failure. |
+| AC9 | CLI output-path/run-directory writer | Tests prove default `model-assets`, outside-runtime storage, UUID isolation, and no overwrite for colliding explicit run IDs. |
 
 ## Contracts and data
 
-No database or HTTP contract changes. Add a policy artifact and JSON benchmark report only. The policy format is a Stable-Baselines3-compatible archive (`policy.zip`). No runtime loader is added.
+No database, HTTP, lobby, UI, or runtime gameplay contract changes.
 
-The report has one run record per file and includes version/configuration, seed list, paired team orientations, per-seed baseline/policy scores, mean scores, paired t-test statistic/p-value, alpha, pass/fail, and experimental status. Normal engine serialization remains backward-compatible; seeded training randomness is not persisted as room state.
+The existing `policy.zip` artifact remains outside runtime gameplay code and becomes a family-specific, count-agnostic model:
+
+- Even artifact: compatible with 4, 6, and 8 player observations and controls both opposite-seat partners.
+- Odd artifact: compatible with 3, 5, and 7 player observations and controls one individual seat.
+
+The benchmark report is JSON and contains model family, configuration for every supported count, seed list and coverage, baseline/policy scores and win rates, paired statistical values, alpha, per-count pass/fail, and overall experimental/failed status. Event detail remains outside the main report or in the existing events file if needed.
+
+The existing report format is not backward-compatible with 4-player-only assumptions. The PBI 003 implementation must replace that contract rather than silently mixing 4-player and 3–8 records.
 
 ## Risks and mitigations
 
-- Training may be slow or unstable - expose deterministic CLI configuration, smoke-test at low timesteps, and evaluate the final artifact before promotion.
-- The 52-card engine and turn loop can stall without a meaningful policy - validate deal cycles, legal-action masking, and existing three-deal stall behavior.
-- PettingZoo/SB3 APIs and Python versions may drift - pin compatible dependency ranges and add import/API smoke tests.
-- A 20-round paired t-test may fail normality assumptions - it remains the agreed test; report raw paired differences and seed coverage for independent interpretation.
-- Reproducibility can differ across deck RNGs or library versions - seed all evaluator/baseline RNGs, record versions/configuration, and keep mirrored seeds explicit.
-- A failed model could be mistaken for a promoted runtime model - per-run status and filename are required; PBI 003 performs no runtime promotion.
-- Concurrent benchmark runs could overwrite artifacts - use unique run IDs and create-only/run-directory naming.
-- Observation/reward design may exploit the evaluator - base reward on exact existing pawns in home, action validity, and team win/terminal state; never bypass engine moves.
+- Count-agnostic observation changes may invalidate old 4-player-only artifacts - mark the old artifact format historical and require a family retraining run.
+- Training across multiple counts may overweight or undertrain a configuration - use a deterministic count schedule and report per-count sample coverage.
+- Random-opponent and policy outcomes may have high variance - require at least 20 distinct seeds, retain raw scores/differences, and use the agreed significance test.
+- Odd-player win-rate conclusions may be seat-position sensitive - use reproducible seats, shared seeds, and report win rate for every count.
+- A 20-round paired test may fail normality assumptions - retain raw paired differences and record the exact test; this is a benchmark signal, not a guarantee of game quality.
+- Training and evaluation may be slow - keep unit and engine tests separate from full benchmark runs and expose low-timestep smoke testing.
+- Concurrent CLI runs may collide - use a UUID default and exclusive create semantics for explicit run IDs.
+- Failed models may be mistaken for promoted runtime assets - retain artifacts but report `experimental/failed`; add no runtime loader or promotion step.
+- Library APIs or observation formats may drift - pin the existing training ecosystem dependencies and add import/model smoke tests.
 
 ## ADR candidates
 
-- Separate training environment and runtime gameplay code - accepted by PBI 003 because runtime integration is PBI 002 scope.
-- PettingZoo AEC plus Stable-Baselines3 PPO - significant long-lived training stack choice; settle in implementation as an ADR candidate if repository ADR conventions exist.
-- Paired t-test versus another statistical test - settled here for PBI 003; no ADR needed unless policy/benchmarks become a broader product standard.
+- One family-specific artifact for variable player counts - significant reuse and model-compatibility decision; documented by this spec until repository ADR criteria require a separate ADR.
+- Count-agnostic fixed observation format - significant model-contract decision; settle alongside implementation.
+- Separate per-count benchmark pass/fail - settled by AC6-AC8; no separate ADR unless it becomes a broader project-wide benchmark standard.
+- Paired statistical test - the existing test choice remains the baseline, with odd-player win rate as an additional gate; no ADR needed for this PBI.
 
 ## Technical out of scope
 
-- Lobby, HTTP/API, UI, and runtime model loading.
-- Replacing humans or disconnected players.
+- Lobby, HTTP/API, UI, human-versus-AI, and runtime model loading.
 - Difficulty tiers or multiple skill levels.
-- Internet AI providers or external services.
-- Player counts other than four.
+- Internet AI providers or external AI services.
+- Player counts outside 3–8 or changes to existing game rules.
+- Count-specific retraining or separate artifacts for 4/6/8 or 3/5/7.
+- Automatic promotion of a successful or failed artifact.
 - Post-training tuning of PBI 002 behavior.
-- Automatic promotion of any artifact to runtime assets.
-- Data repair or deletion of prior experimental runs.
+- Data repair or deletion of prior model runs.
 
 ## Amendments
 
-None until implementation.
+- 2026-12-25: Replaced the 2026-12-23 4-player-only implementation assumptions with the approved even/odd family design and 9 updated acceptance criteria.
