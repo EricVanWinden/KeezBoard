@@ -13,23 +13,6 @@ from keezboard.training.guidelines import DEFAULT_GUIDELINE_WEIGHTS
 
 DEFAULT_SEEDS = list(range(1000, 1020))
 DEFAULT_TUNING_SEEDS = list(range(2000, 2005))
-TRIAL_16_HYPERPARAMETERS: dict[str, int | float] = {
-    "learning_rate": 0.0000189820,
-    "gamma": 0.9631069,
-    "gae_lambda": 0.9094121,
-    "ent_coef": 2.65480e-06,
-    "clip_range": 0.2002111,
-    "n_steps": 2048,
-    "batch_size": 32,
-}
-TRIAL_16_GUIDELINE_WEIGHTS = {
-    "team_progress": 0.00228266,
-    "team_pawn_loss_penalty": 2.376811,
-    "opponent_pawn_loss_reward": 0.2622260,
-    "partner_block_penalty": 1.009098,
-    "four_card_near_home_bonus": 0.208905,
-    "keep_start_penalty": 0.091153,
-}
 GUIDELINE_WEIGHT_RANGES = {
     "team_progress": (0.001, 0.1, True),
     "team_pawn_loss_penalty": (1.0, 5.0, True),
@@ -278,19 +261,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             f"Run directory already exists; refusing to overwrite it: {output_dir}"
         ) from exc
 
-    if args.trial_16:
-        optimization = {
-            "enabled": False,
-            "source": "recorded_optuna_trial",
-            "trial_number": 16,
-            "best_value": 0.650,
-            "recorded_score_metric": (
-                "mean paired team pawn difference before the win/loss adjustment"
-            ),
-            "best_params": dict(TRIAL_16_HYPERPARAMETERS),
-            "best_guideline_weights": dict(TRIAL_16_GUIDELINE_WEIGHTS),
-        }
-    elif args.optuna_trials:
+
+    if args.optuna_trials:
         optimization = optimize_hyperparameters(args)
     else:
         optimization = {
