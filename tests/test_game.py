@@ -297,6 +297,47 @@ class GameEngineTests(unittest.TestCase):
             )
         )
 
+    def test_pawn_on_another_players_start_is_not_protected(self) -> None:
+        state = build_state(4)
+        mover = state.players[1]
+        pawn_on_erics_start = state.players[3]
+        mover.pawns[0] = 36
+        pawn_on_erics_start.pawns[3] = 16
+        state.current_seat = mover.seat
+        mover.hand = [make_card("queen", "Q")]
+
+        move = next(
+            action
+            for action in legal_actions(state, mover)
+            if action["card_id"] == "queen"
+        )
+        play_action(state, mover, move)
+
+        self.assertEqual(mover.pawns[0], 48)
+        self.assertEqual(pawn_on_erics_start.pawns[3], -1)
+
+    def test_setup_on_occupied_start_discards_the_occupying_pawn(self) -> None:
+        state = build_state(3)
+        player, opponent, _ = state.players
+        opponent.pawns[0] = (-opponent.seat * 16) % engine._track_length(state)
+        player.hand = [make_card("king", "K")]
+
+        setup = next(
+            action
+            for action in legal_actions(state, player)
+            if action["type"] == "setup"
+        )
+        play_action(state, player, setup)
+
+        self.assertEqual(player.pawns[setup["moves"][0]["pawn"]], 0)
+        self.assertEqual(opponent.pawns[0], -1)
+        self.assertTrue(
+            any(
+                "discarding Player 2's pawn 1" in notice["en"]
+                for notice in state.notices
+            )
+        )
+
     def test_split_seven_notice_identifies_captured_pawn(self) -> None:
         state = build_state(4)
         mover, opponent = state.players[:2]
@@ -438,6 +479,23 @@ class GameEngineTests(unittest.TestCase):
                 action["type"] == "swap"
                 and action["moves"][0]["target_player_id"] == opponent.id
                 and action["moves"][0]["target_pawn"] == 0
+                for action in legal_actions(state, player)
+            )
+        )
+
+    def test_jack_can_swap_with_a_pawn_on_another_players_start(self) -> None:
+        state = build_state(4)
+        player = state.players[0]
+        pawn_on_start = state.players[3]
+        player.pawns[0] = 5
+        pawn_on_start.pawns[3] = 16
+        player.hand = [make_card("jack", "J")]
+
+        self.assertTrue(
+            any(
+                action["type"] == "swap"
+                and action["moves"][0]["target_player_id"] == pawn_on_start.id
+                and action["moves"][0]["target_pawn"] == 3
                 for action in legal_actions(state, player)
             )
         )

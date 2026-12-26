@@ -58,8 +58,8 @@ Playing from outside the home network, phone support, multiple simultaneous game
 
 - Enforce the card effects, movement, setup, capture, and home-entry rules in the rules baseline, subject to these agreed clarifications:
   - A pawn must move the exact number of spaces to enter home.
-  - Pawns cannot pass a pawn on its protected starting space or jump over a pawn already home.
-  - A starting-space pawn cannot be captured or swapped. A move onto an occupied protected starting space is blocked.
+  - A pawn is protected only on its own starting space: it cannot be passed or captured by normal movement, or swapped as a Jack target. Normal movement onto an occupied protected starting space is blocked. Setup with an Ace or King may enter an occupied own starting space, sending the occupant to waiting. A pawn on another player's starting space is not protected by that square.
+  - Pawns cannot jump over a pawn already home.
   - Only one pawn may occupy a space. Landing on a space occupied by an own, teammate, or unprotected opponent pawn sends the pawn already there to waiting; the moving pawn takes the space.
   - In an odd-player game, a Seven cannot be split; it may move one pawn seven spaces.
   - In an even-player game, a Seven may be split across two pawns when both parts are legal. If a player's final pawn enters home while their partner still has pawns out, the remainder must be moved by the partner. A Seven cannot be split to move the team's final remaining pawn home.
