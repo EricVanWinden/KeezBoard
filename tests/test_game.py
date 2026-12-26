@@ -297,6 +297,28 @@ class GameEngineTests(unittest.TestCase):
             )
         )
 
+    def test_setup_on_occupied_start_discards_the_occupying_pawn(self) -> None:
+        state = build_state(3)
+        player, opponent, _ = state.players
+        opponent.pawns[0] = (-opponent.seat * 16) % engine._track_length(state)
+        player.hand = [make_card("king", "K")]
+
+        setup = next(
+            action
+            for action in legal_actions(state, player)
+            if action["type"] == "setup"
+        )
+        play_action(state, player, setup)
+
+        self.assertEqual(player.pawns[setup["moves"][0]["pawn"]], 0)
+        self.assertEqual(opponent.pawns[0], -1)
+        self.assertTrue(
+            any(
+                "discarding Player 2's pawn 1" in notice["en"]
+                for notice in state.notices
+            )
+        )
+
     def test_split_seven_notice_identifies_captured_pawn(self) -> None:
         state = build_state(4)
         mover, opponent = state.players[:2]

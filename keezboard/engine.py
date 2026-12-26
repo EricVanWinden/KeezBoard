@@ -474,7 +474,7 @@ def _legal_actions_for_card(
                         )
         for owner in controlled:
             for pawn_index, position in enumerate(owner.pawns):
-                if position == -1 and _can_setup(state, owner):
+                if position == -1:
                     result.append(
                         {
                             "card_id": card["id"],
@@ -598,16 +598,6 @@ def _legal_actions_for_card(
     return result
 
 
-def _can_setup(state: GameState, player: Player) -> bool:
-    start = (player.seat * 16) % _track_length(state)
-    return not any(
-        0 <= position < _track_length(state)
-        and _global_position(other, position, state) == start
-        for other in state.players
-        for position in other.pawns
-    )
-
-
 def _can_move(state: GameState, player: Player, pawn_index: int, steps: int) -> bool:
     position = player.pawns[pawn_index]
     if position < 0 or steps == 0:
@@ -642,6 +632,15 @@ def _apply_action(state: GameState, action: dict[str, Any]) -> list[tuple[str, i
     for move in action["moves"]:
         owner = _player_by_id(state, move["player_id"])
         if action["type"] == "setup":
+            start = _global_position(owner, 0, state)
+            for other in state.players:
+                for pawn_index, position in enumerate(other.pawns):
+                    if (
+                        0 <= position < _track_length(state)
+                        and _global_position(other, position, state) == start
+                    ):
+                        captured_pawns.append((other.id, pawn_index))
+                        other.pawns[pawn_index] = -1
             owner.pawns[move["pawn"]] = 0
         elif action["type"] == "swap":
             target = _player_by_id(state, move["target_player_id"])
@@ -800,18 +799,22 @@ def _describe_action(
     if action["type"] == "setup":
         move = action["moves"][0]
         owner = _player_by_id(state, move["player_id"])
-        return {
-            "en": f"{player.name} played {card['rank']} to set up {owner.name}'s pawn {move['pawn'] + 1}.",
-            "nl": f"{player.name} speelde {card['rank']} om pion {move['pawn'] + 1} van {owner.name} in te zetten.",
-        }
-    if action["type"] == "swap":
+        description_en = (
+            f"{player.name} played {card['rank']} to set up "
+            f"{owner.name}'s pawn {move['pawn'] + 1}"
+        )
+        description_nl = (
+            f"{player.name} speelde {card['rank']} om pion "
+            f"{move['pawn'] + 1} van {owner.name} in te zetten"
+        )
+    elif action["type"] == "swap":
         move = action["moves"][0]
         target = _player_by_id(state, move["target_player_id"])
         return {
             "en": f"{player.name} swapped a pawn with {target.name} using a Jack.",
             "nl": f"{player.name} wisselde een pion met {target.name} met een Boer.",
         }
-    if action["type"] == "split":
+    elif action["type"] == "split":
         description_en = f"{player.name} split a Seven across two pawns"
         description_nl = f"{player.name} verdeelde een Zeven over twee pionnen"
     else:
